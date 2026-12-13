@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR-0076 observational collector CLI (``Q02`` ``liquidation``, ``Q03`` ``perp-oi``, ``Q05`` ``depth-sample``, ``Q06`` ``kline-1m``).
+"""ADR-0076 observational collector CLI (``Q02`` ``liquidation``, ``Q03`` ``perp-oi``, ``Q05`` ``depth-sample``, ``Q06`` ``kline-1m``, ``Q04`` ``option-chain``).
 
 A thin wrapper around ``application.observation_collector.run_family``: it parses
 arguments and turns SIGTERM/SIGINT into a stop flag. The collector ends every

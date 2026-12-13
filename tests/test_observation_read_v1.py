@@ -27,7 +27,7 @@ from quant_platform.application.observation_read_transport import (  # noqa: E40
     obs_read_family_handlers,
 )
 from quant_platform.observations import SourceStore, liquidation  # noqa: E402
-from quant_platform.observations.reader import ObservationReadError, ObservationReader  # noqa: E402
+from quant_platform.observations.reader import FAMILY_READERS, ObservationReadError, ObservationReader  # noqa: E402
 from test_api_transport_families_v1 import _FamilyMtlsFixture  # noqa: E402
 
 FRAMES = [json.loads(line) for line in
@@ -195,7 +195,7 @@ class QueryTests(ReaderTestCase):
         cases = (
             (dict(axis="exchange_ts"), "invalid_axis"), (dict(start=T0, end=T0), "invalid_window"),
             (dict(limit=0), "invalid_limit"), (dict(limit=10_001), "invalid_limit"),
-            (dict(sources=["bybit-spot"]), "unknown_source"), (dict(family="option-chain"), "family_not_served"),
+            (dict(sources=["bybit-spot"]), "unknown_source"),
             (dict(family="trades"), "unknown_family"), (dict(after={"cursor_version": "x"}), "invalid_cursor"),
             (dict(as_of="now"), "invalid_as_of"), (dict(sources=["okx-swap", "okx-swap"]), "invalid_sources"),
         )
@@ -208,6 +208,12 @@ class QueryTests(ReaderTestCase):
         with self.assertRaises(ObservationReadError) as raised:
             self.everything(after=cursor)  # a cursor of another query (other sources)
         self.assertEqual("invalid_cursor", raised.exception.reason)
+        # every ADR-0076 family is served since Q04: a reader composed with fewer refuses the others
+        narrow = ObservationReader(self.root, clock_ms=self.tier.clock,
+                                   families={"liquidation": FAMILY_READERS["liquidation"]})
+        with self.assertRaises(ObservationReadError) as raised:
+            narrow.query(family="option-chain", sources=None, axis="received_at", start=T0, end=T0 + HOUR)
+        self.assertEqual("family_not_served", raised.exception.reason)
 
 
 class FollowTests(ReaderTestCase):
@@ -347,7 +353,7 @@ class ObsReadWssTests(_FamilyMtlsFixture):
         async def session(url):
             async with ObsReadClient(url, self.client_context()) as client:
                 listing = await client.sources()
-                self.assertEqual(10, len(listing["sources"]))  # liquidation 5 + perp-oi 2 (Q03) + depth-sample 2 (Q05) + kline-1m 1 (Q06)
+                self.assertEqual(14, len(listing["sources"]))  # liquidation 5, perp-oi 2, depth-sample 2, kline-1m 1, option-chain 4
                 page = await client.query(family="liquidation", axis="received_at", start=T0, end=T0 + 2 * HOUR,
                                           include_unsealed=True, limit=1)
                 seen.extend(page["rows"])
