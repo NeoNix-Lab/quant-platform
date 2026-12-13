@@ -1001,6 +1001,25 @@ Live follow-ups, none authorized: the atomic replacement of a live revision (ADR
 those days appears (A2.8); retention or deletion of retired and superseded legacy revisions (the cleanup code is the maintainer's); the days to rebuild, which come only
 from a reviewed plan; who reacts to the state `invalid` (retention, eligibility, admitted inputs), to be checked first by `R01`.
 
+## DG-Q — Observational market-data tier v1 — RESOLVED (ADR-0076 `ACCEPTED`, #543)
+
+Designed by #543 (ADR-0076, PR #545), accepted by the maintainer on 2026-12-13 and registered by #546 (132 -> 142 atoms; 120 -> 130 decided). Decided: a
+non-canonical observational tier under `/srv/marketdata/observational/` (no catalog row, no certification, no canonical consumer), five families, explicit sessions
+and gaps, three times per observation, and the authenticated `obs-read-v1` read family (scope `j02.observations.read`, ADR-0063 shape unchanged). Implementation of
+`Q01`-`Q10` is authorized (`SCOPE.md` Part E) on `implement/obs` and not started.
+
+Live follow-ups, none authorized:
+
+1. **Retention and disk budget** (ADR-0076 §9.1). Option chains alone measured about 128 MB/day compressed on the maintainer's PC (about 47 GB/year) against
+   88 GiB free on `/srv` (2026-12-13). Until the maintainer decides, nothing in the tier is deleted and the ADR-0028 pressure stop protects canonical data. Trigger:
+   the `Q10` soak measurements.
+2. **Instruments beyond BTC** (ADR-0076 §9.2). Trigger: a maintainer request after `Q10`.
+3. **Canonical admission of an observational family** (ADR-0076 §9.3). Its own design gate (record contract, certification profile, honest coverage claim).
+   Trigger: a canonical consumer (replay, feature, learning) that needs one of these families.
+4. **Deribit (and other venues') option OI delay.** Measured by `Q04`; until then served as `unmeasured`.
+5. **The live trades ingest on the server** (observed 2026-12-13, outside DG-Q): the unit's `--code-ref` reads `fc69cc1` while the process started on
+   2026-12-12 from a clean checkout at `691974b`, and it runs in `cycles` mode. A separate operator issue; DG-Q does not touch it.
+
 ## Explicitly deferable decisions
 
 The following are classified and therefore not roadmap unknowns:

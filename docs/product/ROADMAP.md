@@ -85,6 +85,7 @@ DG-M Canonical feature identity (implement/fid)  COMPLETE within recorded bounds
 DG-N Multi-instrument Bybit linear trades (implement/fid)  CLOSED within bounds (#483, #489, #527; ADR-0074 ACCEPTED #377, Amendment 1); T01,T04,T03,T02 COMPLETE (PR #486, #488, #492, #494-#502, #526); no real-provider run
 DG-O Live publication (implement/fid)  CLOSED within bounds (#507, #527; ADR-0075 ACCEPTED #504); O01,O02,O03 COMPLETE (PR #510, #524, #526); T02 closed with O03; no real-provider run
 DG-R Rebuild of damaged legacy live days (implement/fid)  AUTHORIZED (#518; ADR-0074 Amendment 2 ACCEPTED #515); R01,R02 not started; post-version
+DG-Q Observational market-data tier (implement/obs)  AUTHORIZED (#546; ADR-0076 ACCEPTED #543); Q01-Q10 not started; not canonical
 DG-C L2 historical v1 (implement/l2, #442)       COMPLETE (A14,A14a-A14e; PR #375/#379/#401/#411/#417/#408;
                                                     golden #413/#430, 11/11 at 1cdd78f; explicit gaps);
                                                     A14f/A14g held MISSING; promotion to main is separate
@@ -110,18 +111,21 @@ Completed checkpoints are credited and must not be re-proved absent a concrete i
 ## Roadmap vNext planning state
 
 ```text
-TOTAL_ATOMS                     = 132
-CLASSIFIED_ATOMS                = 132
+TOTAL_ATOMS                     = 142
+CLASSIFIED_ATOMS                = 142
 UNCLASSIFIED_GAPS               = 0
-SEMANTIC_FROZEN_OR_RESOLVED     = 120 / 132 = 90.9%
+SEMANTIC_FROZEN_OR_RESOLVED     = 130 / 142 = 91.5%
 OPEN_BLOCKING                   = 3
 OPEN_DEFERABLE                  = 9
-ROADMAP_DEFINED                 = 120 + 3 + 9 = 132
-ROADMAP_PLANNING_COMPLETENESS   = 132 / 132 = 100%
-IMPLEMENTATION_COMPLETE         = 110 / 132 = 83.3%
+ROADMAP_DEFINED                 = 130 + 3 + 9 = 142
+ROADMAP_PLANNING_COMPLETENESS   = 142 / 142 = 100%
+IMPLEMENTATION_COMPLETE         = 110 / 142 = 77.5%
 ```
 
-DG-N/DG-O closeout (#527): `T03`, `T02`, `O01`, `O02` and `O03` are credited `COMPLETE` on `implement/fid` within their bounds (PR #492, #494 to #502, #510, #524, #526;
+DG-Q registration (#546): ADR-0076 accepted; `Q01`-`Q10` added as `FROZEN`/`MISSING` on `implement/obs` (132 -> 142 atoms; semantic 90.9% -> 91.5%;
+implementation 83.3% -> 77.5%, a larger inventory, not lost progress); nothing is implemented.
+
+Earlier, DG-N/DG-O closeout (#527): `T03`, `T02`, `O01`, `O02` and `O03` are credited `COMPLETE` on `implement/fid` within their bounds (PR #492, #494 to #502, #510, #524, #526;
 105 -> 110 of 132; implementation 79.5% -> 83.3%); no new atom and no decision-state change. The one-hour `ETHUSDT` real-provider run is not performed and not claimed.
 
 Earlier, DG-R registration (#518): ADR-0074 Amendment 2 accepted; `R01` and `R02` added as `FROZEN`/`MISSING` (130 -> 132 atoms; semantic 90.8% -> 90.9%;
@@ -208,6 +212,7 @@ DG-M  Canonical feature identity for deck results   RESOLVED / IMPLEMENTED withi
 DG-N  Multi-instrument Bybit linear trades v1       CLOSED within bounds (ADR-0074 ACCEPTED #377 and Amendment 1; reconciliations #483, #489, #527); T01,T04,T03,T02 COMPLETE
 DG-O  Live publication: continuous session and append-only slices v1   CLOSED within bounds (ADR-0075 ACCEPTED #504; reconciliations #507, #527); O01,O02,O03 COMPLETE; the one-hour real-provider run is not claimed
 DG-R  Rebuild of damaged legacy live days v1   AUTHORIZED (ADR-0074 Amendment 2 ACCEPTED #515; reconciliation #518); implementation not started
+DG-Q  Observational market-data tier v1   AUTHORIZED (ADR-0076 ACCEPTED #543; reconciliation #546); implementation not started
 ```
 
 Important current boundaries:
@@ -230,6 +235,7 @@ Explicit deferables — second-provider resolution, exact L3/MBO semantics, Data
 - DG-N: the maintainer holds Parquet trades for other Bybit linear USDT instruments and wants them read, delivered and ingested live (2026-10-19). The design gate #377 produced ADR-0074 (accepted, #482) and #483 authorized `T01` (read and delivery), `T04` (historical import), `T03` (explicit fees) and `T02` (live ingest per instrument) on `implement/fid`, in the current wave; the wave is promoted to `main` at its end. Amendment 1 (#487, accepted 2026-10-20) chose the Bybit public trade archive as the only historical source, because the existing files declare a source profile no commit produced and S13 refuses; `T01` and `T04` are `COMPLETE` (#489); `T03` and `T02` are `COMPLETE` within their bounds (closeout #527). A second venue, spot, inverse and L2 for other instruments are out of scope.
 - DG-O: measured on the maintainer's server on 2026-10-21 (a read-only catalog query and the Bybit public archive): the live publication supersedes each cycle with the next, so a day reads as under 0.4% of its published trades, and the loop closes its WebSocket between cycles, so about 27% of a day's trades are never acquired. The design gate #504 produced ADR-0075 (accepted) and #507 authorizes `O01` (append-only slices), `O02` (continuous session) and `O03` (configuration, runbook, real-provider proof) on `implement/fid`, before the rest of the wave; `T02` closed with `O03`; all three are `COMPLETE` within their bounds (closeout #527) and the one-hour real-provider run is not performed. Consolidation of slices is outside the first version; the already damaged live days are not repaired by DG-O (see DG-R).
 - DG-R: the days published by the legacy live path (31 candidate days, 2026-09-23 to 2026-10-23) read as their last batch and miss trades never acquired. ADR-0074 Amendment 2 (accepted 2026-10-24) rebuilds explicitly selected, closed days: retire the damaged revision with an ordinary reassessment, import the archive day under a free key, verify. #518 authorizes `R01` (reassessment writer) and `R02` (plan, retire, import, verify) on `implement/fid`; they are post-version and do not block `O02` or `O03`. The atomic replacement of the first draft is not adopted; the run on the server is the operator's, from a reviewed plan.
+- DG-Q: the maintainer's Quantower indicators and PC research system collect public liquidations, perpetual OI, option chains, depth samples and 1-minute venue candles only while the PC runs, and most have no public history afterwards (2026-12-13). The design gate #543 produced ADR-0076 (accepted 2026-12-13, the maintainer's choice of a non-canonical tier first) and #546 authorizes `Q01`-`Q10` on `implement/obs`: a server-side observational tier with explicit sessions and gaps and an authenticated `obs-read-v1` read family for a Quantower client. It is not canonical data and feeds no replay, feature or learning consumer; canonical admission, retention and instruments beyond BTC are open (ADR-0076 §9).
 
 ## Operational dependency direction
 
