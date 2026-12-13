@@ -136,6 +136,11 @@ class CanonicalV1Tests(unittest.TestCase):
             "argument_ast": ast.dump(ast.parse("body", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
         }, {
+            "path": "src/quant_platform/application/observation_normalize.py",
+            "ordinal": 1, "scope": "_detail_text",
+            "argument_ast": ast.dump(ast.parse("value", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
             "path": "src/quant_platform/observations/store.py",
             "ordinal": 1, "scope": "_json_line",
             "argument_ast": ast.dump(ast.parse("record", mode="eval").body, include_attributes=False),
@@ -163,6 +168,7 @@ class CanonicalV1Tests(unittest.TestCase):
         # sorted-compact-ascii-v1 profile) and the size bound of a bundle's JSON
         # documents; each is one declared call site, no new profile.
         # #548 / ADR-0076 Q01: the observational raw line (ordered, one JSON line) and the sealed-file manifest.
+        # #550 / Q02: the venue detail column of a normalized liquidation row.
         # A14e adds the L2 event-size encoding with the same declared profile;
         # it is a byte-size estimate, not an identity or a fixture change.
         self.assertEqual(sorted(expected + additional, key=lambda site: (site["path"], site["ordinal"])), sites)
