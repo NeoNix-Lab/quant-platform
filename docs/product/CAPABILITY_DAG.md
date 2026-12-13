@@ -9,7 +9,7 @@ supervised happy-path proof on the smallest real partition; deployability carrie
 ADR-0072 Amendment 1 bounds and the recorded proof findings. S08 is not authorized,
 J11 remains deferred, and no Wave 8 or DG-K/DG-K2 Golden proof is claimed.
 L2 promotion to main is a separate final wave PR; no deployment is performed here. DG-M — Canonical feature identity for deck
-results v1 is CLOSED on `implement/fid` (#475). DG-N — Multi-instrument Bybit linear trades v1 is registered and authorized (#483, ADR-0074 `ACCEPTED`): `T01` and `T04` are `COMPLETE` within their row bounds (PR #486, #488; ADR-0074 Amendment 1, #489), `T03` and `T02` are `COMPLETE` within their row bounds at the DG-N/DG-O closeout (#527). DG-O — Live publication: continuous session and append-only slices v1 is registered and authorized (#507, ADR-0075 `ACCEPTED`): `O01`-`O03` are `COMPLETE` within their row bounds at the closeout (#527; PR #510, #524, #526), and `T02` additionally required `O03`. The one-hour `ETHUSDT` real-provider run is not claimed. DG-R — Rebuild of damaged legacy live days v1 is registered and authorized (#518, ADR-0074 Amendment 2 `ACCEPTED`): `R01` and `R02` are `FROZEN`/`MISSING`, nothing is implemented. DG-M detail: `M01`, `M02`, `M04` and `M05` are COMPLETE within their row bounds (PR #466, #468,
+results v1 is CLOSED on `implement/fid` (#475). DG-N — Multi-instrument Bybit linear trades v1 is registered and authorized (#483, ADR-0074 `ACCEPTED`): `T01` and `T04` are `COMPLETE` within their row bounds (PR #486, #488; ADR-0074 Amendment 1, #489), `T03` and `T02` are `COMPLETE` within their row bounds at the DG-N/DG-O closeout (#527). DG-O — Live publication: continuous session and append-only slices v1 is registered and authorized (#507, ADR-0075 `ACCEPTED`): `O01`-`O03` are `COMPLETE` within their row bounds at the closeout (#527; PR #510, #524, #526), and `T02` additionally required `O03`. The one-hour `ETHUSDT` real-provider run is not claimed. DG-R — Rebuild of damaged legacy live days v1 is registered and authorized (#518, ADR-0074 Amendment 2 `ACCEPTED`): `R01` and `R02` are `FROZEN`/`MISSING`, nothing is implemented. DG-Q — Observational market-data tier v1 is registered and authorized (#546, ADR-0076 `ACCEPTED` #543) on `implement/obs`: `Q01`-`Q10` are `FROZEN`/`MISSING`, nothing is implemented or deployed. DG-M detail: `M01`, `M02`, `M04` and `M05` are COMPLETE within their row bounds (PR #466, #468,
 #473, #474) under ADR-0073 and its Amendment 1, `M03` is superseded; the server now seals the identities of the definitions a deck
 names and the deck builder must declare them. No real-host run is claimed, and promotion into `main` is the operator's separate PR.**
 
@@ -21,19 +21,19 @@ Roadmap readiness is not the same thing as freezing every future semantic choice
 
 An atom is roadmap-defined when its observable outcome, owner, dependencies, unlocks, acceptance proposition and decision state are classified, and any unresolved decision is either assigned to an atom-specific blocking gate or has an explicit deferable evidence trigger.
 
-Current audited inventory after the DG-N/DG-O closeout (#527),
+Current audited inventory after the DG-Q registration (#546),
 recomputed mechanically from the atom tables, not by hand:
 
 ```text
-TOTAL_ATOMS                     = 132
-CLASSIFIED_ATOMS                = 132
+TOTAL_ATOMS                     = 142
+CLASSIFIED_ATOMS                = 142
 UNCLASSIFIED_GAPS               = 0
-SEMANTIC_FROZEN_OR_RESOLVED     = 120 / 132 = 90.9%
+SEMANTIC_FROZEN_OR_RESOLVED     = 130 / 142 = 91.5%
 OPEN_BLOCKING                   = 3
 OPEN_DEFERABLE                  = 9
-ROADMAP_DEFINED                 = 120 + 3 + 9 = 132
-ROADMAP_PLANNING_COMPLETENESS   = 132 / 132 = 100%
-IMPLEMENTATION_COMPLETE         = 110 / 132 = 83.3%
+ROADMAP_DEFINED                 = 130 + 3 + 9 = 142
+ROADMAP_PLANNING_COMPLETENESS   = 142 / 142 = 100%
+IMPLEMENTATION_COMPLETE         = 110 / 142 = 77.5%
 ```
 
 Reconciliation #444 preserves all accepted DG-K/DG-K2 credits from main and
@@ -43,7 +43,11 @@ invented by this merge; the seven L2 subatoms and eight S atoms were already
 registered on their respective lines. [SCOPE.md](../../SCOPE.md#executable-governance-verification)
 contains the executable two-parent verification.
 
-DG-N/DG-O closeout (issue #527): `T03`, `T02`, `O01`, `O02` and `O03` move from `MISSING` to `COMPLETE` on `implement/fid` within the bounds their rows record (105 -> 110 of 132;
+DG-Q registration and authorization (issue #546): ADR-0076 is `ACCEPTED` (#543, 2026-12-13). Ten atoms `Q01`-`Q10` are added directly as `FROZEN`/`MISSING`
+(132 -> 142 atoms; 120 -> 130 decided; semantic 90.9% -> 91.5%; implementation 83.3% -> 77.5%, a larger inventory, not lost progress); no existing atom changes
+state. The integration branch is `implement/obs`, cut from `main` @ `691974b`. The counts are recomputed from these tables by script.
+
+Earlier, DG-N/DG-O closeout (issue #527): `T03`, `T02`, `O01`, `O02` and `O03` move from `MISSING` to `COMPLETE` on `implement/fid` within the bounds their rows record (105 -> 110 of 132;
 implementation 79.5% -> 83.3%); no new atom and no decision-state change (120 decided, 3 `OPEN_BLOCKING`, 9 `OPEN_DEFERABLE`). `R01` and `R02` stay `FROZEN`/`MISSING`. The
 one-hour `ETHUSDT` real-provider run of `O03` / `T02` is **not** performed and not claimed (the maintainer's decision, 2026-10-25). The counts are recomputed from these tables by script.
 Promotion into `main` is the operator's separate PR.
@@ -181,6 +185,7 @@ M  Feature identity (DG-M)
 T  Multi-instrument trades (DG-N)
 O  Live publication (DG-O)
 R  Rebuild of damaged legacy live days (DG-R)
+Q  Observational market-data tier (DG-Q)
 ```
 
 The implemented ownership direction remains governed by ADR-0024 and architecture tests. `application` composes existing capabilities and owns no quantitative meaning.
@@ -420,6 +425,23 @@ Registered and authorized by governance issue #518 after the design gate #515 pr
 | R01 | Superseding reassessment writer v1 | Data Plane | A16, A08, A09 | R02 | FROZEN | MISSING | ADR-0074 Amendment 2 A2.3 (accepted; authorized by #518). A writer of a target-bound reassessment report for the current live revision of a natural partition that is not `closed` (today `record_quality_report` refuses it): it copies the bound evidence of the superseded assessment, carries `metrics.supersedes_assessment_signature`, and is applied through the existing ADR-0030 seam (`fail` -> `invalid`; a superseding `pass` restores `valid`); nothing is deleted or rewritten; idempotent; locks in the lifecycle order. |
 | R02 | Legacy-day rebuild: plan, retire, import, verify v1 | Source/Application | R01, T04 | BTCUSDT live-era history readable | FROZEN | MISSING | ADR-0074 Amendment 2 A2.2, A2.4 to A2.7 (accepted; authorized by #518). For explicitly selected, closed UTC days of the damaged legacy `dt=<day>` publication: a read-only plan with a digest, retire the live revision (`R01`), import the archive day as revision 1 of `dt=<day>/seg=000000.000` through the ordinary S13/S14 path, verify in full and through the DataGateway; refusals (open day, slices, checkpoint binding, conservation, differing field, stale plan); the ordinary importer still refuses an occupied day. |
 
+### Q — Observational market-data tier (DG-Q)
+
+Registered and authorized by governance issue #546 after the design gate #543 produced ADR-0076, `ACCEPTED` on 2026-12-13 (PR #545). A non-canonical observational tier on the server (no catalog row, no certification, no canonical consumer) for liquidations, perpetual open interest, option chains, depth samples and 1-minute venue candles, read by an authenticated Quantower client through the `obs-read-v1` family. `SCOPE.md` Part E records the start gate and the acceptance of each atom; the integration branch is `implement/obs`. No atom here is implemented.
+
+| ID | Capability | Owner | Requires | Unlocks | Decision | Impl | Acceptance / authority |
+|---|---|---|---|---|---|---|---|
+| Q01 | Observational store core v1 | Data Plane/Operations | K04, K05 | Q02, Q03, Q04, Q05, Q06, Q07, Q09 | FROZEN | MISSING | ADR-0076 §1, §2, §4 (accepted; authorized by #546). New owner `observation`; append-only raw lines under `/srv/marketdata/observational/`, hourly seal with SHA-256 manifest, session records and end reasons, restart recovery to the last complete line (`unclean_stop`), ADR-0028 pressure stop; no catalog row; nothing deleted. |
+| Q02 | Liquidation observations v1 | Source/Operations | Q01 | Q07, Q08, Q09 | FROZEN | MISSING | ADR-0076 §5.1 (accepted; authorized by #546). Bybit linear and inverse, Binance USD-M and COIN-M (a sample, at most one per second), OKX swap (`BTC-*`); venue units and event time; no deduplication without a proven identifier; no completeness claimed. |
+| Q03 | Perpetual open-interest observations v1 | Source/Operations | Q01 | Q07, Q08, Q09 | FROZEN | MISSING | ADR-0076 §5.2 (accepted; authorized by #546). Bybit and Binance BTCUSDT perpetual, live every 60 s and the venue's 5-minute history (backfill marked); separate observations per venue; aggregation only as a derived view. |
+| Q04 | Option-chain snapshots v1 | Source/Operations | Q01 | Q07, Q08, Q09 | FROZEN | MISSING | ADR-0076 §5.4 (accepted; authorized by #546). Deribit, Bybit, Binance, OKX every 5 minutes; one atomic snapshot per venue and run; one row per instrument; failed or incomplete venues recorded as such; OI delay measured per venue, `unmeasured` until then. |
+| Q05 | Depth samples v1 | Source/Operations | Q01 | Q07, Q08 | FROZEN | MISSING | ADR-0076 §5.3 (accepted; authorized by #546). Bybit and Binance REST order book every 10 s, raw kept; a sample, never `l2-book-event-v1`, no continuity, outside A14f and ADR-0070. |
+| Q06 | Venue 1-minute kline observations v1 | Source/Operations | Q01 | Q07, Q08 | FROZEN | MISSING | ADR-0076 §5.5 (accepted; authorized by #546). Bybit BTCUSDT 1-minute kline REST plus backfill, labeled as venue candles; never merged with trade-derived bars; never synthesized from coarser candles. |
+| Q07 | Observational read family `obs-read-v1` v1 | Application/Runtime | Q01, Q02, J09, J14, S03 | Q08, Q10, Quantower client | FROZEN | MISSING | ADR-0076 §6 (accepted; authorized by #546). New message family (ADR-0066 §1) and scope `j02.observations.read` under the ADR-0063 security shape unchanged; `sources`, `query` (`[start, end)`, `as_of`, gaps), `follow` (restart-stable cursor, open hour `sealed: false`); J14 framing; read-only seam, no catalog connection, no path; reference Python client; loopback WSS/mTLS tests. |
+| Q08 | Observational derived views v1 | Application | Q07 | Quantower indicators | FROZEN | MISSING | ADR-0076 §6.2 (accepted; authorized by #546). Versioned server-side views `perp-oi-aggregate`, `depth-bands`, `option-max-pain`, `option-skew`, `realized-vol-1m` over one `as_of`, naming inputs and version, `complete` or `partial`. |
+| Q09 | Desktop cache import v1 | Source/Operations | Q01 | observational history before server collection | FROZEN | MISSING | ADR-0076 §7 (accepted; authorized by #546). Offline import of a frozen copy (closed files only), original bytes and SHA-256 kept, refusals recorded, `origin: desktop-import`, never merged into server sessions; requires the decoder of each imported family. |
+| Q10 | Observational collectors deployment and soak v1 | Operations | Q07 | DG-Q closeout | FROZEN | MISSING | ADR-0076 §8 (accepted; authorized by #546). Collector CLI, template unit `quant-platform-obs@<family>.service` with a dedicated unprivileged user, environment examples, runbook; a real-feed soak of at least 24 hours on the server measuring disk, CPU, memory, sessions and gaps, recorded as evidence; deployment is an operator step; the live trades ingest untouched. |
+
 ## Dependency integrity
 
 The `Requires` relation is a DAG. In particular, operational capability and implementation sequencing are not conflated:
@@ -627,6 +649,16 @@ Closed by ADR-0074 Amendment 2: for explicitly selected, closed UTC days, retire
 R01 ──> R02
 ```
 
+### DG-Q — Observational market-data tier v1 — CLOSED (design gate; ADR-0076 `ACCEPTED`, #543)
+
+Closed by ADR-0076: a non-canonical observational tier under `/srv/marketdata/observational/` (append-only raw lines, hourly sealed manifests, sessions and explicit gaps, three times per observation, normalized data rebuildable from raw, ADR-0028 pressure stop, nothing deleted), five families (`liquidation`, `perp-oi`, `option-chain`, `depth-sample`, `kline-1m`), and an authenticated read family `obs-read-v1` with the scope `j02.observations.read` under the ADR-0063 security shape. Implementation of `Q01`-`Q10` is authorized by #546 on `implement/obs` and not started. Not decided (ADR-0076 §9): retention and the disk budget, instruments beyond BTC, any canonical admission of a family (its own design gate). Out of scope: the trading journal, CVD, the live trades ingest, any change to `trade-v1`, `l2-book-event-v1`, the J02 v1 wire or the ADR-0063 security shape.
+
+```text
+Q01 ──> Q02 ──> Q07 ──> Q08
+   ├──> Q03..Q06 ──┘   └──> Q10
+Q01 + decoders ──> Q09
+```
+
 ## Vertical milestones
 
 | ID | Path | Proposition | State |
@@ -772,6 +804,7 @@ DG-M   Canonical feature identity for deck results v1   COMPLETE within recorded
 DG-N   Multi-instrument Bybit linear trades v1          CLOSED within bounds on implement/fid (#483, #489, #527; ADR-0074 ACCEPTED #377 and Amendment 1); T01,T04,T03,T02 COMPLETE (the one-hour ETHUSDT run is not claimed)
 DG-O   Live publication: continuous session and append-only slices v1   CLOSED within bounds on implement/fid (#507, #527; ADR-0075 ACCEPTED #504); O01,O02,O03 COMPLETE (no real-provider run)
 DG-R   Rebuild of damaged legacy live days v1   AUTHORIZED (#518; ADR-0074 Amendment 2 ACCEPTED #515); R01,R02 FROZEN/MISSING; post-version; nothing implemented
+DG-Q   Observational market-data tier v1   AUTHORIZED on implement/obs (#546; ADR-0076 ACCEPTED #543); Q01-Q10 FROZEN/MISSING; nothing implemented or deployed
 Wave 9  Reinforcement Learning                            I06 strategic RL, I07 execution RL
 Wave 10 Paper / Live product                              J07 then J08 after required data/execution/ops gates
 ```
