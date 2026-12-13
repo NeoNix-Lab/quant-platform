@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from quant_platform.canonical import canonical_bytes
-from quant_platform.observations import liquidation
+from quant_platform.observations import liquidation, perp_oi
 from quant_platform.observations.store import verify_sealed
 
 LIQUIDATION_SCHEMA = pa.schema([
@@ -47,47 +47,90 @@ LIQUIDATION_SCHEMA = pa.schema([
 ])
 
 
+PERP_OI_SCHEMA = pa.schema([
+    ("source", pa.string()),
+    ("venue", pa.string()),
+    ("market", pa.string()),
+    ("instrument", pa.string()),
+    ("request_kind", pa.string()),
+    ("acquisition", pa.string()),
+    ("observation", pa.string()),
+    ("open_interest", pa.string()),
+    ("open_interest_field", pa.string()),
+    ("open_interest_unit", pa.string()),
+    ("single_open_interest", pa.string()),
+    ("open_interest_value", pa.string()),
+    ("open_interest_value_field", pa.string()),
+    ("single_open_interest_value", pa.string()),
+    ("value_unit", pa.string()),
+    ("source_ts", pa.int64()),
+    ("source_ts_kind", pa.string()),
+    ("bucket_ms", pa.int64()),
+    ("requested_at", pa.int64()),
+    ("received_at", pa.int64()),
+    ("available_at", pa.int64()),
+    ("session_id", pa.string()),
+    ("seq", pa.int64()),
+    ("raw_file", pa.string()),
+    ("raw_line", pa.int64()),
+    ("decoder_version", pa.string()),
+    ("profile_version", pa.string()),
+])
+
+# family -> (decoder module, Parquet schema, schema name)
+FAMILY_NORMALIZERS: dict[str, tuple[Any, pa.Schema, str]] = {
+    "liquidation": (liquidation, LIQUIDATION_SCHEMA, "observation-liquidation-norm-v1"),
+    "perp-oi": (perp_oi, PERP_OI_SCHEMA, "observation-perp-oi-norm-v1"),
+}
+
+
 def _detail_text(value: Any) -> str | None:
     if value is None:
         return None
     return canonical_bytes(value, profile="sorted-compact-ascii-v1", allow_nan=False).decode("ascii")
 
 
-def decode_sealed_hour(manifest_path: Path, profile: liquidation.StreamProfile) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def decode_sealed_hour(manifest_path: Path, profile: Any, family: str = "liquidation") -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Verify one sealed hour and decode its lines; return the manifest and the rows."""
 
+    decoder, schema, _ = FAMILY_NORMALIZERS[family]
     manifest = verify_sealed(manifest_path)
     content = gzip.decompress(manifest_path.with_name(manifest["raw_file"]).read_bytes())
     rows: list[dict[str, Any]] = []
     for number, raw in enumerate(content.splitlines(), start=1):
-        for row in liquidation.decode(profile, json.loads(raw)):
-            rows.append(row | {
-                "available_at": manifest["sealed_at"],
-                "raw_file": manifest["raw_file"],
-                "raw_line": number,
-                "venue_detail": _detail_text(row.get("venue_detail")),
-            })
+        for row in decoder.decode(profile, json.loads(raw)):
+            row = row | {"available_at": manifest["sealed_at"], "raw_file": manifest["raw_file"], "raw_line": number}
+            if "venue_detail" in schema.names:
+                row["venue_detail"] = _detail_text(row.get("venue_detail"))
+            rows.append(row)
     return manifest, rows
 
 
-def normalize_pending(base: Path, profile: liquidation.StreamProfile) -> list[Path]:
-    """Normalize every sealed hour of the source at ``base`` that is not normalized yet; return the files written."""
+def normalize_pending(base: Path, profile: Any, family: str | None = None) -> list[Path]:
+    """Normalize every sealed hour of the source at ``base`` that is not normalized yet; return the files written.
 
+    ``family`` defaults to the family directory of ``base`` (``<root>/<family>/<source>``).
+    """
+
+    family = Path(base).parent.name if family is None else family
+    if family not in FAMILY_NORMALIZERS:
+        raise ValueError(f"no normalizer for family {family!r}")
+    decoder, schema, schema_name = FAMILY_NORMALIZERS[family]
     raw_dir = Path(base) / "raw"
     written: list[Path] = []
     if not raw_dir.exists():
         return written
     for manifest_path in sorted(raw_dir.glob("dt=*/*.manifest.json")):
         stem = manifest_path.name[: -len(".manifest.json")]
-        target = Path(base) / "norm" / liquidation.DECODER_VERSION / manifest_path.parent.name / f"{stem}.parquet"
+        target = Path(base) / "norm" / decoder.DECODER_VERSION / manifest_path.parent.name / f"{stem}.parquet"
         if target.exists():
             continue
-        manifest, rows = decode_sealed_hour(manifest_path, profile)
-        table = pa.Table.from_pylist(rows, schema=LIQUIDATION_SCHEMA).replace_schema_metadata({
-            "observation.schema": "observation-liquidation-norm-v1",
-            "observation.family": liquidation.FAMILY,
+        manifest, rows = decode_sealed_hour(manifest_path, profile, family)
+        table = pa.Table.from_pylist(rows, schema=schema).replace_schema_metadata({
+            "observation.schema": schema_name,
+            "observation.family": decoder.FAMILY,
             "observation.source": profile.source,
-            "observation.decoder_version": liquidation.DECODER_VERSION,
+            "observation.decoder_version": decoder.DECODER_VERSION,
             "observation.raw_file": manifest["raw_file"],
             "observation.sealed_sha256": manifest["sealed_sha256"],
         })

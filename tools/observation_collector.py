@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR-0076 observational collector CLI (``Q02``: the ``liquidation`` family).
+"""ADR-0076 observational collector CLI (``Q02`` ``liquidation``, ``Q03`` ``perp-oi``).
 
 A thin wrapper around ``application.observation_collector.run_family``: it parses
 arguments and turns SIGTERM/SIGINT into a stop flag. The collector ends every
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import signal
 import sys
@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from quant_platform.application.observation_collector import (  # noqa: E402
+    FAMILY_KINDS,
     FAMILY_PROFILES,
     PressurePolicyDefinition,
     pressure_supplier,
@@ -33,6 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--family", required=True, choices=sorted(FAMILY_PROFILES))
     parser.add_argument("--sources", default=None, help="Comma-separated subset of the family's sources (default: all)")
     parser.add_argument("--collector-commit", required=True, help="The deployed commit, recorded in every session and manifest")
+    parser.add_argument("--backfill-from", default=None,
+                        help="Polling families: fetch the venue's history once from this UTC date (YYYY-MM-DD), "
+                             "within what the venue serves; rows are marked acquisition=backfill")
     parser.add_argument("--pressure-available-bytes", type=int, default=50 * 1024**3)
     parser.add_argument("--pressure-critical-available-bytes", type=int, default=20 * 1024**3)
     parser.add_argument("--pressure-exhausted-available-bytes", type=int, default=5 * 1024**3)
@@ -49,6 +53,15 @@ def main(argv: list[str] | None = None) -> int:
         critical_available_bytes=args.pressure_critical_available_bytes,
         exhausted_available_bytes=args.pressure_exhausted_available_bytes,
     )
+    backfill_from_ms = None
+    if args.backfill_from is not None:
+        if FAMILY_KINDS[args.family] != "polling":
+            parser.error("--backfill-from applies to polling families only")
+        try:
+            day = datetime.strptime(args.backfill_from, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            parser.error("--backfill-from must be YYYY-MM-DD")
+        backfill_from_ms = int(day.timestamp() * 1000)
     sources = None if args.sources is None else tuple(s.strip() for s in args.sources.split(",") if s.strip())
 
     async def run() -> None:
@@ -62,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         await run_family(
             root, args.family, collector_commit=args.collector_commit, stop=stop,
             pressure=pressure_supplier(policy, root, args.storage_root_id), sources=sources,
+            backfill_from_ms=backfill_from_ms,
         )
 
     asyncio.run(run())

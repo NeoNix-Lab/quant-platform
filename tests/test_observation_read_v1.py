@@ -195,7 +195,7 @@ class QueryTests(ReaderTestCase):
         cases = (
             (dict(axis="exchange_ts"), "invalid_axis"), (dict(start=T0, end=T0), "invalid_window"),
             (dict(limit=0), "invalid_limit"), (dict(limit=10_001), "invalid_limit"),
-            (dict(sources=["bybit-spot"]), "unknown_source"), (dict(family="perp-oi"), "family_not_served"),
+            (dict(sources=["bybit-spot"]), "unknown_source"), (dict(family="option-chain"), "family_not_served"),
             (dict(family="trades"), "unknown_family"), (dict(after={"cursor_version": "x"}), "invalid_cursor"),
             (dict(as_of="now"), "invalid_as_of"), (dict(sources=["okx-swap", "okx-swap"]), "invalid_sources"),
         )
@@ -347,7 +347,7 @@ class ObsReadWssTests(_FamilyMtlsFixture):
         async def session(url):
             async with ObsReadClient(url, self.client_context()) as client:
                 listing = await client.sources()
-                self.assertEqual(5, len(listing["sources"]))
+                self.assertEqual(7, len(listing["sources"]))  # liquidation 5 + perp-oi 2 (Q03)
                 page = await client.query(family="liquidation", axis="received_at", start=T0, end=T0 + 2 * HOUR,
                                           include_unsealed=True, limit=1)
                 seen.extend(page["rows"])
