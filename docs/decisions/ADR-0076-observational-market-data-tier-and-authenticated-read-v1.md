@@ -1,6 +1,6 @@
 # ADR-0076 - Observational market-data tier and authenticated read v1
 
-**Status:** ACCEPTED (design gate #543, PR #544; accepted by the maintainer 2026-12-13, recorded in issue #543)
+**Status:** ACCEPTED (design gate #543, PR #545 (moved from PR #544); accepted by the maintainer 2026-12-13, recorded in issue #543)
 **Date:** 2026-12-13
 
 Creates a new, explicitly non-canonical tier. It amends no accepted ADR. It leaves the frozen `trade-v1` record, the
