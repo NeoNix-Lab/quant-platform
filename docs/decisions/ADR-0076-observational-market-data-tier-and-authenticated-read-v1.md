@@ -1,6 +1,6 @@
 # ADR-0076 - Observational market-data tier and authenticated read v1
 
-**Status:** PROPOSED (design gate #543)
+**Status:** ACCEPTED (design gate #543, PR #544; accepted by the maintainer 2026-12-13, recorded in issue #543)
 **Date:** 2026-12-13
 
 Creates a new, explicitly non-canonical tier. It amends no accepted ADR. It leaves the frozen `trade-v1` record, the
@@ -297,6 +297,17 @@ the others are added.
 Acceptance for every atom: tests for schema, units, the three times, gaps and failed samples, sources missing,
 idempotent sealing and recovery, restart, and no duplicate across a reconnect of `follow`; mutation checks; the
 package-boundary test; no network call in tests (recorded payloads).
+
+## Acceptance record
+
+Accepted by the maintainer on 2026-12-13, as proposed, after choosing the non-canonical observational tier (option 1) the
+same day:
+
+1. Sections 1 to 8 and the atoms of section 10 stand as written, with the suggested first slice `Q01` + `Q02`, then `Q07`.
+2. Section 9 stays open: retention and the disk budget, instruments beyond BTC and any canonical admission are not
+   decided by this acceptance. Until retention is decided nothing in the tier is deleted and the pressure stop applies.
+
+Implementation of the atoms is authorized by a governance reconciliation (a separate issue); no atom is implemented yet.
 
 ## Consequences
 
