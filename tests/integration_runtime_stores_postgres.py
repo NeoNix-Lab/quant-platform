@@ -1034,6 +1034,7 @@ class PostgresApiHostProviders(DisposableCase, unittest.TestCase):
             principals_file=str(self.cwd / "principals.json"),
             catalog_dsn=os.environ["RUNTIME_TEST_API_DSN"],
             runtime_dsn=os.environ["RUNTIME_TEST_API_DSN"],
+            observation_root=str(self.cwd / "observational"),  # ADR-0076 Q07: read-only, no database
         ))
 
     def call(self, family, operation, body):
