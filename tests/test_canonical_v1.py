@@ -141,6 +141,16 @@ class CanonicalV1Tests(unittest.TestCase):
             "argument_ast": ast.dump(ast.parse("value", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
         }, {
+            "path": "src/quant_platform/application/observation_read_transport.py",
+            "ordinal": 1, "scope": "_identity",
+            "argument_ast": ast.dump(ast.parse("material", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
+            "path": "src/quant_platform/application/observation_read_transport.py",
+            "ordinal": 2, "scope": "execute_obs_read",
+            "argument_ast": ast.dump(ast.parse("result", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
             "path": "src/quant_platform/observations/store.py",
             "ordinal": 1, "scope": "_json_line",
             "argument_ast": ast.dump(ast.parse("record", mode="eval").body, include_attributes=False),
@@ -169,6 +179,7 @@ class CanonicalV1Tests(unittest.TestCase):
         # documents; each is one declared call site, no new profile.
         # #548 / ADR-0076 Q01: the observational raw line (ordered, one JSON line) and the sealed-file manifest.
         # #550 / Q02: the venue detail column of a normalized liquidation row.
+        # #552 / Q07: the obs-read-v1 result identity material and the inline-size test.
         # A14e adds the L2 event-size encoding with the same declared profile;
         # it is a byte-size estimate, not an identity or a fixture change.
         self.assertEqual(sorted(expected + additional, key=lambda site: (site["path"], site["ordinal"])), sites)

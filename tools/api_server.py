@@ -148,7 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--families", default=os.environ.get("QP_API_FAMILIES", ""),
         help="comma-separated subset of strategy,validation,training,jobs,admitted-input,"
-             "result-import; the default is none (the J02 v1 market-data server)",
+             "result-import,observations; the default is none (the J02 v1 market-data server)",
+    )
+    parser.add_argument(
+        "--observation-root", default=os.environ.get("QP_API_OBSERVATION_ROOT", ""),
+        help="absolute observational root read by the observations family (ADR-0076), read-only",
     )
     args = parser.parse_args(argv)
     if not args.runtime_dsn.strip():
@@ -169,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             principals_file=args.principals_file,
             catalog_dsn=args.dsn,
             runtime_dsn=args.runtime_dsn,
+            observation_root=args.observation_root,
         ))
     except ApiHostCompositionError as error:
         # Before anything binds, connects or records the deployment commit.

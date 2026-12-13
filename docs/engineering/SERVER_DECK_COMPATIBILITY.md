@@ -40,11 +40,13 @@ The versions below are the ones in the code at this repository's commit; the cod
 | Validation | `j02-validation-v1` | no | `J02_VALIDATION_FAMILY` in `validation_transport.py` |
 | Training | `j02-training-v1` | no | `J02_TRAINING_FAMILY` in `training_transport.py` |
 | Job | `j02-job-v1` | no | `J02_JOB_FAMILY` in `job_transport.py` |
+| Observations (ADR-0076) | `obs-read-v1` | no | `OBS_READ_FAMILY` in `observation_read_transport.py` |
 
 A server composes the application families named in `QP_API_FAMILIES` (`strategy`, `validation`, `training`, `jobs`,
-`admitted-input`, `result-import`); a family it does not compose is unsupported for every deck. `j14-framed-result-v1` is
+`admitted-input`, `result-import`, `observations`); a family it does not compose is unsupported for every deck. `j14-framed-result-v1` is
 **not** a value of `QP_API_FAMILIES` (it is refused as an unknown family): it is the framed-transfer transport, composed
-implicitly with `admitted-input`, which is what the deck's upload and result delivery use.
+implicitly with `admitted-input` (which is what the deck's upload and result delivery use) and with `observations` (large
+read results).
 `j02-admitted-input-v1` was withdrawn (ADR-0064 Amendment 1) and is accepted by no server.
 
 ## What an operator checks
