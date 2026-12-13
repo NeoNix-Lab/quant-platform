@@ -350,7 +350,7 @@ class FamilyTests(CollectorTestCase):
                                   "--collector-commit", "c", "--backfill-from", "2026-12-01"],
                                  capture_output=True, text=True, timeout=60)
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("polling families only", refused.stderr)
+        self.assertIn("polling families with history only", refused.stderr)
 
 
 class ReadTests(CollectorTestCase):

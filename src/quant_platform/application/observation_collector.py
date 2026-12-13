@@ -8,11 +8,13 @@ sessions is a gap: nothing is stored or invented for it.
   every kept frame until the connection ends; the session ends with its reason
   and counts, and the task reconnects after a backoff (1 s doubling to 60 s,
   reset by a kept frame).
-- **Polling families** (``perp-oi``): a session is one run of the polling loop.
-  Every request is stored as one raw line, failed or not (a failed request is a
-  failed sample, not a reason to end the session). At start the recent history
-  is fetched from ``startup_history_seconds`` ago; an explicit backfill
-  (``backfill_from_ms``) is fetched once, page by page, marked ``backfill``.
+- **Polling families** (``perp-oi``, ``depth-sample``): a session is one run of
+  the polling loop. Every request is stored as one raw line, failed or not (a
+  failed request is a failed sample, not a reason to end the session). A family
+  with history (``perp-oi``) fetches the recent history at start from
+  ``startup_history_seconds`` ago, and an explicit backfill
+  (``backfill_from_ms``) once, page by page, marked ``backfill``; a family
+  without history (``depth-sample``) only polls its live request.
 
 Network access is injected (``connect``, ``fetch``); the defaults open a real
 WebSocket and a real HTTPS request.
@@ -34,14 +36,18 @@ from typing import Any
 
 from quant_platform.application.observation_normalize import normalize_pending
 from quant_platform.application.observation_pressure import observation_pressure_reading
-from quant_platform.observations import liquidation, perp_oi
+from quant_platform.observations import depth_sample, liquidation, perp_oi
 from quant_platform.observations.pressure_gate import PressureReading
 from quant_platform.observations.store import SourceStore
 from quant_platform.operations.capacity import StorageRoot
 from quant_platform.operations.pressure import PressurePolicyDefinition
 
-FAMILY_PROFILES: Mapping[str, Mapping[str, Any]] = {"liquidation": liquidation.PROFILES, "perp-oi": perp_oi.PROFILES}
-FAMILY_KINDS: Mapping[str, str] = {"liquidation": "stream", "perp-oi": "polling"}
+FAMILY_PROFILES: Mapping[str, Mapping[str, Any]] = {
+    "liquidation": liquidation.PROFILES, "perp-oi": perp_oi.PROFILES, "depth-sample": depth_sample.PROFILES,
+}
+FAMILY_KINDS: Mapping[str, str] = {"liquidation": "stream", "perp-oi": "polling", "depth-sample": "polling"}
+# The decoder module of each polling family (venue_ok, decode).
+POLLING_MODULES: Mapping[str, Any] = {"perp-oi": perp_oi, "depth-sample": depth_sample}
 
 Connect = Callable[[str], Any]  # returns an async context manager yielding send/recv/ping
 # Returns (HTTP status or None, body bytes or None, transport error or None); never raises for HTTP errors.
@@ -249,9 +255,9 @@ class PollingCounts:
         return {"requests": self.requests, "ok": self.ok, "failed": self.failed, "rows": self.rows}
 
 
-async def _poll_once(store: SourceStore, profile: perp_oi.PollingProfile, fetch: Fetch, counts: PollingCounts, *,
+async def _poll_once(store: SourceStore, profile: Any, fetch: Fetch, counts: PollingCounts, *,
                      kind: str, acquisition: str, url: str, window: list[int] | None,
-                     clock_ms: Callable[[], int]) -> dict[str, Any]:
+                     clock_ms: Callable[[], int], module: Any = perp_oi) -> dict[str, Any]:
     """One request, stored as one raw line whatever its outcome; return the stored payload."""
 
     requested_at = clock_ms()
@@ -273,9 +279,9 @@ async def _poll_once(store: SourceStore, profile: perp_oi.PollingProfile, fetch:
     ref = store.append(payload, rx_ms=received_at)
     line = payload | {"rx": ref.rx, "session": ref.session_id, "seq": ref.seq}
     counts.requests += 1
-    if perp_oi.venue_ok(profile, line):
+    if module.venue_ok(profile, line):
         counts.ok += 1
-        counts.rows += len(perp_oi.decode(profile, line))
+        counts.rows += len(module.decode(profile, line))
     else:
         counts.failed += 1
     return line
@@ -305,7 +311,7 @@ async def _poll_history(store: SourceStore, profile: perp_oi.PollingProfile, fet
 
 async def run_polling_source(
     store: SourceStore,
-    profile: perp_oi.PollingProfile,
+    profile: Any,
     *,
     stop: asyncio.Event,
     pressure: Callable[[], PressureReading],
@@ -318,13 +324,18 @@ async def run_polling_source(
 ) -> None:
     """Poll one source until ``stop`` is set. ``store`` must be open.
 
-    The latest history bucket is asked for again on the next round (it may be the bucket
+    The decoder is the polling module of ``store.family``. For a family with history, the latest history bucket is asked for again on the next round (it may be the bucket
     still open), so a bucket can be observed more than once; each is its own observation.
     """
 
     tuning = tuning or CollectorTuning()
+    module = POLLING_MODULES[store.family]
+    has_history = getattr(profile, "history_endpoint", None) is not None
+    if backfill_from_ms is not None and not has_history:
+        raise ValueError(f"{store.family}/{profile.source} has no history to backfill")
     live_every = tuning.live_seconds if tuning.live_seconds is not None else profile.live_seconds
-    history_every = tuning.history_seconds if tuning.history_seconds is not None else profile.history_seconds
+    history_every = (tuning.history_seconds if tuning.history_seconds is not None else profile.history_seconds) \
+        if has_history else None
     backoff = tuning.backoff_initial_seconds
     pending_backfill = backfill_from_ms
     while not stop.is_set():
@@ -333,17 +344,19 @@ async def run_polling_source(
             await _wait_or_stop(stop, tuning.pressure_retry_seconds)
             continue
         store.start_session(clock_state(), detail={
-            "live_url": profile.live_url, "history_endpoint": profile.history_endpoint,
+            "live_url": profile.live_url, "history_endpoint": getattr(profile, "history_endpoint", None),
             "profile_version": profile.profile_version,
         })
         counts = PollingCounts()
         reason, detail = "clean_stop", {}
         try:
             now = clock_ms()
-            floor = perp_oi.history_floor(profile, now)
-            history_from = perp_oi.align(now - int(tuning.startup_history_seconds * 1000))
-            if floor is not None:
-                history_from = max(history_from, floor)
+            history_from = None
+            if has_history:
+                floor = perp_oi.history_floor(profile, now)
+                history_from = perp_oi.align(now - int(tuning.startup_history_seconds * 1000))
+                if floor is not None:
+                    history_from = max(history_from, floor)
             if pending_backfill is not None:
                 start = pending_backfill if floor is None else max(pending_backfill, floor)
                 if start < history_from:
@@ -352,6 +365,8 @@ async def run_polling_source(
                                         clock_ms=clock_ms)
                 pending_backfill = None  # once per process; a failed page is recorded, not retried here
             next_live = next_history = last_pressure = monotonic()
+            if not has_history:
+                next_history = float("inf")
             while not stop.is_set():
                 tick = monotonic()
                 if tick - last_pressure >= tuning.pressure_check_seconds:
@@ -362,8 +377,8 @@ async def run_polling_source(
                 store.seal_due()
                 if tick >= next_live:
                     next_live = tick + live_every
-                    await _poll_once(store, profile, fetch, counts, kind=perp_oi.LIVE, acquisition="live",
-                                     url=profile.live_url, window=None, clock_ms=clock_ms)
+                    await _poll_once(store, profile, fetch, counts, kind="live", acquisition="live",
+                                     url=profile.live_url, window=None, clock_ms=clock_ms, module=module)
                 if tick >= next_history:
                     next_history = tick + history_every
                     latest = await _poll_history(store, profile, fetch, counts, start_ms=history_from,
@@ -417,7 +432,8 @@ async def run_family(
     if unknown:
         raise ValueError(f"unknown sources for {family}: {unknown}")
     kind = FAMILY_KINDS[family]
-    if backfill_from_ms is not None and kind != "polling":
+    if backfill_from_ms is not None and (kind != "polling" or any(
+            getattr(profiles[s], "history_endpoint", None) is None for s in chosen)):
         raise ValueError(f"family {family} has no history to backfill")
     stores = [
         SourceStore(root, family, source, collector_commit=collector_commit,
@@ -463,6 +479,7 @@ __all__ = [
     "FAMILY_KINDS",
     "FAMILY_PROFILES",
     "Fetch",
+    "POLLING_MODULES",
     "PressurePolicyDefinition",
     "SourceRefusedError",
     "default_connect",

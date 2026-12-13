@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from quant_platform.canonical import canonical_bytes
-from quant_platform.observations import liquidation, perp_oi
+from quant_platform.observations import depth_sample, liquidation, perp_oi
 from quant_platform.observations.store import verify_sealed
 
 LIQUIDATION_SCHEMA = pa.schema([
@@ -77,10 +77,46 @@ PERP_OI_SCHEMA = pa.schema([
     ("profile_version", pa.string()),
 ])
 
+_LEVELS = pa.list_(pa.list_(pa.string()))
+
+DEPTH_SAMPLE_SCHEMA = pa.schema([
+    ("source", pa.string()),
+    ("venue", pa.string()),
+    ("market", pa.string()),
+    ("instrument", pa.string()),
+    ("request_kind", pa.string()),
+    ("acquisition", pa.string()),
+    ("observation", pa.string()),
+    ("depth_requested", pa.int64()),
+    ("bid_levels", pa.int64()),
+    ("ask_levels", pa.int64()),
+    ("best_bid", pa.string()),
+    ("best_ask", pa.string()),
+    ("bids", _LEVELS),  # [[price, size], ...] as stated, best first
+    ("asks", _LEVELS),
+    ("price_unit", pa.string()),
+    ("size_unit", pa.string()),
+    ("venue_update_id", pa.string()),
+    ("venue_seq", pa.string()),
+    ("source_ts", pa.int64()),
+    ("source_ts_kind", pa.string()),
+    ("requested_at", pa.int64()),
+    ("received_at", pa.int64()),
+    ("available_at", pa.int64()),
+    ("session_id", pa.string()),
+    ("seq", pa.int64()),
+    ("raw_file", pa.string()),
+    ("raw_line", pa.int64()),
+    ("decoder_version", pa.string()),
+    ("profile_version", pa.string()),
+    ("venue_detail", pa.string()),
+])
+
 # family -> (decoder module, Parquet schema, schema name)
 FAMILY_NORMALIZERS: dict[str, tuple[Any, pa.Schema, str]] = {
     "liquidation": (liquidation, LIQUIDATION_SCHEMA, "observation-liquidation-norm-v1"),
     "perp-oi": (perp_oi, PERP_OI_SCHEMA, "observation-perp-oi-norm-v1"),
+    "depth-sample": (depth_sample, DEPTH_SAMPLE_SCHEMA, "observation-depth-sample-norm-v1"),
 }
 
 

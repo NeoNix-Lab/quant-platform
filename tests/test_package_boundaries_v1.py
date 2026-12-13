@@ -152,6 +152,7 @@ OWNERS = {
     "quant_platform.application.observation_pressure": "application",
     "quant_platform.application.observation_read_transport": "application",
     "quant_platform.observations": "observation",
+    "quant_platform.observations.depth_sample": "observation",
     "quant_platform.observations.liquidation": "observation",
     "quant_platform.observations.perp_oi": "observation",
     "quant_platform.observations.pressure_gate": "observation",

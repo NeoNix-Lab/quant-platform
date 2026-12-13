@@ -41,7 +41,7 @@ import re
 import time
 from typing import Any
 
-from . import liquidation, perp_oi
+from . import depth_sample, liquidation, perp_oi
 from .store import FAMILIES, ObservationStoreError, verify_sealed
 
 CURSOR_VERSION = "obs-cursor-v1"
@@ -82,6 +82,8 @@ class FamilyReader:
 FAMILY_READERS: dict[str, FamilyReader] = {
     "liquidation": FamilyReader(liquidation.PROFILES, liquidation.decode, liquidation.DECODER_VERSION, "stream"),
     "perp-oi": FamilyReader(perp_oi.PROFILES, perp_oi.decode, perp_oi.DECODER_VERSION, "polling", perp_oi.failure),
+    "depth-sample": FamilyReader(depth_sample.PROFILES, depth_sample.decode, depth_sample.DECODER_VERSION, "polling",
+                                 depth_sample.failure),
 }
 
 
