@@ -474,7 +474,10 @@ def stated_oi_lag(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
                   if row.get("oi_source_ts") is not None and row.get("open_interest") is not None)
     if not lags:
         return None
-    pick = lambda q: lags[min(len(lags) - 1, int(q * len(lags)))]
+
+    def pick(q: float) -> int:
+        return lags[min(len(lags) - 1, int(q * len(lags)))]
+
     return {"rows": len(lags), "median_ms": pick(0.5), "p95_ms": pick(0.95), "max_ms": lags[-1]}
 
 
