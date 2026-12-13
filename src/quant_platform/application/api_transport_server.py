@@ -66,6 +66,7 @@ J02_REMOTE_SCOPES = frozenset({
     "j02.jobs.read",
     "j02.admitted_input.read",
     "j02.result.submit",
+    "j02.observations.read",  # ADR-0076 section 6.1 (Q07): obs-read-v1 only
 })
 # Evidence-only vocabulary for ``RemoteJ02SecurityEvidence`` rows that record an
 # authenticated peer's message without any operation grant (an unsupported
@@ -93,6 +94,7 @@ _FAMILY_OPERATION_SCOPES = {
         ("admit", "manifest", "deliver", "acknowledge"), "j02.admitted_input.read",
     ),
     "j02-result-import-v1": dict.fromkeys(("upload_output", "submit"), "j02.result.submit"),
+    "obs-read-v1": dict.fromkeys(("sources", "query", "follow"), "j02.observations.read"),
 }
 
 # ADR-0050 Amendment 1 (#247): the wire-level message-size ceiling, set
