@@ -8,13 +8,14 @@ sessions is a gap: nothing is stored or invented for it.
   every kept frame until the connection ends; the session ends with its reason
   and counts, and the task reconnects after a backoff (1 s doubling to 60 s,
   reset by a kept frame).
-- **Polling families** (``perp-oi``, ``depth-sample``): a session is one run of
-  the polling loop. Every request is stored as one raw line, failed or not (a
-  failed request is a failed sample, not a reason to end the session). A family
-  with history (``perp-oi``) fetches the recent history at start from
-  ``startup_history_seconds`` ago, and an explicit backfill
-  (``backfill_from_ms``) once, page by page, marked ``backfill``; a family
-  without history (``depth-sample``) only polls its live request.
+- **Polling families** (``perp-oi``, ``depth-sample``, ``kline-1m``): a session
+  is one run of the polling loop. Every request is stored as one raw line,
+  failed or not (a failed request is a failed sample, not a reason to end the
+  session). A family with history (``perp-oi``, ``kline-1m``) fetches the recent
+  history at start from ``startup_history_seconds`` ago, then from the latest
+  bucket received, and an explicit backfill (``backfill_from_ms``) once, page by
+  page, marked ``backfill``. A family with a live request (``perp-oi``,
+  ``depth-sample``) polls it at its cadence.
 
 Network access is injected (``connect``, ``fetch``); the defaults open a real
 WebSocket and a real HTTPS request.
@@ -36,7 +37,7 @@ from typing import Any
 
 from quant_platform.application.observation_normalize import normalize_pending
 from quant_platform.application.observation_pressure import observation_pressure_reading
-from quant_platform.observations import depth_sample, liquidation, perp_oi
+from quant_platform.observations import depth_sample, kline_1m, liquidation, perp_oi
 from quant_platform.observations.pressure_gate import PressureReading
 from quant_platform.observations.store import SourceStore
 from quant_platform.operations.capacity import StorageRoot
@@ -44,10 +45,14 @@ from quant_platform.operations.pressure import PressurePolicyDefinition
 
 FAMILY_PROFILES: Mapping[str, Mapping[str, Any]] = {
     "liquidation": liquidation.PROFILES, "perp-oi": perp_oi.PROFILES, "depth-sample": depth_sample.PROFILES,
+    "kline-1m": kline_1m.PROFILES,
 }
-FAMILY_KINDS: Mapping[str, str] = {"liquidation": "stream", "perp-oi": "polling", "depth-sample": "polling"}
-# The decoder module of each polling family (venue_ok, decode).
-POLLING_MODULES: Mapping[str, Any] = {"perp-oi": perp_oi, "depth-sample": depth_sample}
+FAMILY_KINDS: Mapping[str, str] = {
+    "liquidation": "stream", "perp-oi": "polling", "depth-sample": "polling", "kline-1m": "polling",
+}
+# The decoder module of each polling family: venue_ok and decode; with history also
+# window_start, history_floor, history_pages and bucket_starts.
+POLLING_MODULES: Mapping[str, Any] = {"perp-oi": perp_oi, "depth-sample": depth_sample, "kline-1m": kline_1m}
 
 Connect = Callable[[str], Any]  # returns an async context manager yielding send/recv/ping
 # Returns (HTTP status or None, body bytes or None, transport error or None); never raises for HTTP errors.
@@ -287,21 +292,22 @@ async def _poll_once(store: SourceStore, profile: Any, fetch: Fetch, counts: Pol
     return line
 
 
-async def _poll_history(store: SourceStore, profile: perp_oi.PollingProfile, fetch: Fetch, counts: PollingCounts, *,
+async def _poll_history(store: SourceStore, profile: Any, fetch: Fetch, counts: PollingCounts, *,
                         start_ms: int, end_ms: int, acquisition: str, stop: asyncio.Event, pause: float,
-                        clock_ms: Callable[[], int]) -> int | None:
+                        clock_ms: Callable[[], int], module: Any = perp_oi) -> int | None:
     """Fetch ``[start_ms, end_ms)`` page by page; return the latest bucket received, stop at the first failure."""
 
     latest = None
-    for first, last in perp_oi.history_pages(profile, start_ms, end_ms):
+    for first, last in module.history_pages(profile, start_ms, end_ms):
         if stop.is_set():
             break
         store.seal_due()
-        line = await _poll_once(store, profile, fetch, counts, kind=perp_oi.HISTORY, acquisition=acquisition,
-                                url=profile.history_url(first, last), window=[first, last], clock_ms=clock_ms)
-        if not perp_oi.venue_ok(profile, line):
+        line = await _poll_once(store, profile, fetch, counts, kind="history", acquisition=acquisition,
+                                url=profile.history_url(first, last), window=[first, last], clock_ms=clock_ms,
+                                module=module)
+        if not module.venue_ok(profile, line):
             break  # recorded as a failed sample; the next round asks again from the same bucket
-        buckets = perp_oi.bucket_starts(profile, line)
+        buckets = module.bucket_starts(profile, line)
         if buckets:
             latest = max(buckets) if latest is None else max(latest, max(buckets))
         if pause > 0:
@@ -333,7 +339,9 @@ async def run_polling_source(
     has_history = getattr(profile, "history_endpoint", None) is not None
     if backfill_from_ms is not None and not has_history:
         raise ValueError(f"{store.family}/{profile.source} has no history to backfill")
-    live_every = tuning.live_seconds if tuning.live_seconds is not None else profile.live_seconds
+    has_live = getattr(profile, "live_url", None) is not None
+    live_every = (tuning.live_seconds if tuning.live_seconds is not None else profile.live_seconds) \
+        if has_live else None
     history_every = (tuning.history_seconds if tuning.history_seconds is not None else profile.history_seconds) \
         if has_history else None
     backoff = tuning.backoff_initial_seconds
@@ -353,8 +361,8 @@ async def run_polling_source(
             now = clock_ms()
             history_from = None
             if has_history:
-                floor = perp_oi.history_floor(profile, now)
-                history_from = perp_oi.align(now - int(tuning.startup_history_seconds * 1000))
+                floor = module.history_floor(profile, now)
+                history_from = module.window_start(profile, now - int(tuning.startup_history_seconds * 1000))
                 if floor is not None:
                     history_from = max(history_from, floor)
             if pending_backfill is not None:
@@ -362,11 +370,13 @@ async def run_polling_source(
                 if start < history_from:
                     await _poll_history(store, profile, fetch, counts, start_ms=start, end_ms=history_from,
                                         acquisition="backfill", stop=stop, pause=tuning.backfill_pause_seconds,
-                                        clock_ms=clock_ms)
+                                        clock_ms=clock_ms, module=module)
                 pending_backfill = None  # once per process; a failed page is recorded, not retried here
             next_live = next_history = last_pressure = monotonic()
             if not has_history:
                 next_history = float("inf")
+            if not has_live:
+                next_live = float("inf")
             while not stop.is_set():
                 tick = monotonic()
                 if tick - last_pressure >= tuning.pressure_check_seconds:
@@ -383,7 +393,7 @@ async def run_polling_source(
                     next_history = tick + history_every
                     latest = await _poll_history(store, profile, fetch, counts, start_ms=history_from,
                                                  end_ms=clock_ms() + 1, acquisition="history", stop=stop,
-                                                 pause=0, clock_ms=clock_ms)
+                                                 pause=0, clock_ms=clock_ms, module=module)
                     if latest is not None:
                         history_from = max(history_from, latest)
                 if counts.ok:

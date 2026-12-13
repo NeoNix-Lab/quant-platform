@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR-0076 observational collector CLI (``Q02`` ``liquidation``, ``Q03`` ``perp-oi``, ``Q05`` ``depth-sample``).
+"""ADR-0076 observational collector CLI (``Q02`` ``liquidation``, ``Q03`` ``perp-oi``, ``Q05`` ``depth-sample``, ``Q06`` ``kline-1m``).
 
 A thin wrapper around ``application.observation_collector.run_family``: it parses
 arguments and turns SIGTERM/SIGINT into a stop flag. The collector ends every
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.backfill_from is not None:
         if FAMILY_KINDS[args.family] != "polling" or any(
                 getattr(profile, "history_endpoint", None) is None for profile in FAMILY_PROFILES[args.family].values()):
-            parser.error("--backfill-from applies to polling families with history only (perp-oi)")
+            parser.error("--backfill-from applies to polling families with history only (perp-oi, kline-1m)")
         try:
             day = datetime.strptime(args.backfill_from, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
