@@ -347,7 +347,7 @@ class ObsReadWssTests(_FamilyMtlsFixture):
         async def session(url):
             async with ObsReadClient(url, self.client_context()) as client:
                 listing = await client.sources()
-                self.assertEqual(9, len(listing["sources"]))  # liquidation 5 + perp-oi 2 (Q03) + depth-sample 2 (Q05)
+                self.assertEqual(10, len(listing["sources"]))  # liquidation 5 + perp-oi 2 (Q03) + depth-sample 2 (Q05) + kline-1m 1 (Q06)
                 page = await client.query(family="liquidation", axis="received_at", start=T0, end=T0 + 2 * HOUR,
                                           include_unsealed=True, limit=1)
                 seen.extend(page["rows"])

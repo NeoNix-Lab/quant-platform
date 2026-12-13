@@ -117,6 +117,12 @@ def align(ms: int) -> int:
     return ms - ms % BUCKET_MS
 
 
+def window_start(profile: PollingProfile, ms: int) -> int:
+    """The start of the history bucket containing ``ms`` (the collector's per-family hook)."""
+
+    return align(ms)
+
+
 def history_pages(profile: PollingProfile, start_ms: int, end_ms: int) -> list[tuple[int, int]]:
     """Split ``[start_ms, end_ms)`` into closed request windows of at most one page of buckets each."""
 
@@ -290,4 +296,5 @@ __all__ = [
     "history_floor",
     "history_pages",
     "venue_ok",
+    "window_start",
 ]
