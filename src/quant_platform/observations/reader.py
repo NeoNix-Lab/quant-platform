@@ -21,8 +21,12 @@ consumed with the line's session and sequence; if that line is gone or differs
 never silently continued.
 
 Coverage is explicit: the sessions overlapping the window, and the gaps (the
-window minus the union of session intervals) on the receive-time axis. Polling
-families will add failed samples; a stream family has none.
+window minus the union of session intervals) on the receive-time axis. A polling
+family also reports its **failed samples**: every recorded request that did not
+return a usable response, placed on the receive-time axis (a ``query`` keeps
+those received in ``[start, end)`` whatever its axis; a ``follow`` keeps all it
+consumed). Within a session of a polling family only the sample instants are
+observed: the interval between two samples is not, and nothing is filled.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ import re
 import time
 from typing import Any
 
-from . import liquidation
+from . import liquidation, perp_oi
 from .store import FAMILIES, ObservationStoreError, verify_sealed
 
 CURSOR_VERSION = "obs-cursor-v1"
@@ -72,10 +76,12 @@ class FamilyReader:
     decode: Callable[[Any, Mapping[str, Any]], list[dict[str, Any]]]
     decoder_version: str
     kind: str  # "stream" | "polling"
+    failure: Callable[[Any, Mapping[str, Any]], dict[str, Any] | None] | None = None
 
 
 FAMILY_READERS: dict[str, FamilyReader] = {
     "liquidation": FamilyReader(liquidation.PROFILES, liquidation.decode, liquidation.DECODER_VERSION, "stream"),
+    "perp-oi": FamilyReader(perp_oi.PROFILES, perp_oi.decode, perp_oi.DECODER_VERSION, "polling", perp_oi.failure),
 }
 
 
@@ -349,14 +355,15 @@ class ObservationReader:
             value = row[axis]
             return value is not None and start <= value < end
 
-        rows, cursor, complete = self._scan(family, chosen, positions, availability, as_of, limit,
-                                            rx_lo=rx_lo, rx_hi=rx_hi, keep=in_window)
+        rows, failed, cursor, complete = self._scan(
+            family, chosen, positions, availability, as_of, limit, rx_lo=rx_lo, rx_hi=rx_hi, keep=in_window,
+            keep_failed=lambda sample: start <= sample["received_at"] < end)
         sessions, gaps = self._coverage(family, chosen, start if axis == "received_at" else rx_lo,
                                         min(end if axis == "received_at" else rx_hi, as_of), as_of)
         return {
             "family": family, "sources": chosen, "axis": axis, "start": start, "end": end,
             "as_of": as_of, "availability": availability, "rows": rows, "gaps": gaps,
-            "failed_samples": [], "sessions": sessions, "cursor": cursor, "complete": complete,
+            "failed_samples": failed, "sessions": sessions, "cursor": cursor, "complete": complete,
             "scan": {"received_from": rx_lo, "received_to": rx_hi},
         }
 
@@ -368,13 +375,14 @@ class ObservationReader:
             raise ObservationReadError("invalid_cursor", "follow continues a cursor of the received path")
         as_of, limit = self._as_of_and_limit(as_of, limit)
         chosen = sorted(positions)
-        rows, next_cursor, complete = self._scan(family, chosen, positions, availability, as_of, limit,
-                                                 rx_lo=None, rx_hi=None, keep=lambda row: True)
+        rows, failed, next_cursor, complete = self._scan(
+            family, chosen, positions, availability, as_of, limit, rx_lo=None, rx_hi=None,
+            keep=lambda row: True, keep_failed=lambda sample: True)
         since = min((p["available_at"] for p in positions.values() if p is not None), default=as_of)
         sessions, gaps = self._coverage(family, chosen, since, as_of, as_of)
         return {
             "family": family, "sources": chosen, "as_of": as_of, "availability": availability,
-            "rows": rows, "gaps": gaps, "failed_samples": [], "sessions": sessions,
+            "rows": rows, "gaps": gaps, "failed_samples": failed, "sessions": sessions,
             "cursor": next_cursor, "complete": complete,
         }
 
@@ -403,7 +411,7 @@ class ObservationReader:
             gaps.extend(self._gaps(source, overlapping, lo, hi))
         return sessions, gaps
 
-    def _scan(self, family, sources, positions, availability, as_of, limit, *, rx_lo, rx_hi, keep):
+    def _scan(self, family, sources, positions, availability, as_of, limit, *, rx_lo, rx_hi, keep, keep_failed):
         reader = self._family(family)
         include_unsealed = availability == "received"
 
@@ -446,6 +454,7 @@ class ObservationReader:
         heapq.heapify(heap)
         last = dict(positions)
         rows: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
         blocked: set[str] = set()
         while heap:
             if len(rows) >= limit:
@@ -459,12 +468,15 @@ class ObservationReader:
                     blocked.add(source)
                     continue  # not available yet: this source stops here, its cursor does not move
                 profile = reader.profiles[source]
+                where = {"raw_file": line.raw_file, "raw_line": line.number, "sealed": line.sealed,
+                         "available_at": available_at(line)}
                 for row in reader.decode(profile, line.record):
                     if keep(row):
-                        rows.append(row | {
-                            "raw_file": line.raw_file, "raw_line": line.number, "sealed": line.sealed,
-                            "available_at": available_at(line),
-                        })
+                        rows.append(row | where)
+                if reader.failure is not None:
+                    sample = reader.failure(profile, line.record)
+                    if sample is not None and keep_failed(sample):
+                        failed.append(sample | where)
                 last[source] = {"raw_file": line.raw_file, "line": line.number,
                                 "session": line.record["session"], "seq": line.record["seq"],
                                 "available_at": available_at(line)}
@@ -474,7 +486,7 @@ class ObservationReader:
                                       counter, iterator, following))
                 counter += 1
         complete = not heap
-        return rows, self._cursor(family, availability, last), complete
+        return rows, failed, self._cursor(family, availability, last), complete
 
     @staticmethod
     def _order(line: _Line) -> int:

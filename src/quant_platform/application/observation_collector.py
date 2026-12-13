@@ -1,21 +1,32 @@
-"""Supervised WebSocket collector of an observational stream family (ADR-0076 section 8; atom ``Q02``).
+"""Supervised collectors of the observational families (ADR-0076 section 8; atoms ``Q02``, ``Q03``).
 
-One asyncio task per source. Each task loops: check the storage pressure, start
-a session, connect, send the profile's subscription, then store every kept frame
-through the ``Q01`` store until the connection ends; the session ends with its
-reason and counts, and the task reconnects after a backoff (1 s doubling to 60 s,
-reset by a kept frame). The interval between two sessions is a gap: nothing is
-stored or invented for it.
+One asyncio task per source, through the ``Q01`` store. The interval between two
+sessions is a gap: nothing is stored or invented for it.
 
-Network access is injected (``connect``); the default opens a real WebSocket.
+- **Stream families** (``liquidation``): each task loops: check the storage
+  pressure, start a session, connect, send the profile's subscription, then store
+  every kept frame until the connection ends; the session ends with its reason
+  and counts, and the task reconnects after a backoff (1 s doubling to 60 s,
+  reset by a kept frame).
+- **Polling families** (``perp-oi``): a session is one run of the polling loop.
+  Every request is stored as one raw line, failed or not (a failed request is a
+  failed sample, not a reason to end the session). At start the recent history
+  is fetched from ``startup_history_seconds`` ago; an explicit backfill
+  (``backfill_from_ms``) is fetched once, page by page, marked ``backfill``.
+
+Network access is injected (``connect``, ``fetch``); the defaults open a real
+WebSocket and a real HTTPS request.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,15 +34,22 @@ from typing import Any
 
 from quant_platform.application.observation_normalize import normalize_pending
 from quant_platform.application.observation_pressure import observation_pressure_reading
-from quant_platform.observations import liquidation
+from quant_platform.observations import liquidation, perp_oi
 from quant_platform.observations.pressure_gate import PressureReading
 from quant_platform.observations.store import SourceStore
 from quant_platform.operations.capacity import StorageRoot
 from quant_platform.operations.pressure import PressurePolicyDefinition
 
-FAMILY_PROFILES: Mapping[str, Mapping[str, liquidation.StreamProfile]] = {"liquidation": liquidation.PROFILES}
+FAMILY_PROFILES: Mapping[str, Mapping[str, Any]] = {"liquidation": liquidation.PROFILES, "perp-oi": perp_oi.PROFILES}
+FAMILY_KINDS: Mapping[str, str] = {"liquidation": "stream", "perp-oi": "polling"}
 
 Connect = Callable[[str], Any]  # returns an async context manager yielding send/recv/ping
+# Returns (HTTP status or None, body bytes or None, transport error or None); never raises for HTTP errors.
+Fetch = Callable[[str], Awaitable[tuple[int | None, bytes | None, str | None]]]
+
+USER_AGENT = "quant-platform-observations/1"
+MAX_BODY_BYTES = 8 * 1024 * 1024
+TEXT_KEPT_CHARS = 4000
 
 
 class SourceRefusedError(RuntimeError):
@@ -46,6 +64,11 @@ class CollectorTuning:
     backoff_initial_seconds: float = 1.0
     backoff_max_seconds: float = 60.0
     pressure_retry_seconds: float = 60.0
+    # Polling families: None = the profile's cadence.
+    live_seconds: float | None = None
+    history_seconds: float | None = None
+    startup_history_seconds: float = 7200.0
+    backfill_pause_seconds: float = 0.25
 
 
 @dataclass(slots=True)
@@ -64,6 +87,29 @@ def default_connect(url: str) -> Any:
     import websockets  # optional at import time, like the live trades adapter
 
     return websockets.connect(url, ping_interval=None, open_timeout=20, close_timeout=5, max_size=2**22)
+
+
+def _http_get(url: str, timeout: float) -> tuple[int | None, bytes | None, str | None]:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read(MAX_BODY_BYTES), None
+    except urllib.error.HTTPError as error:
+        try:
+            body = error.read(MAX_BODY_BYTES)
+        except OSError:
+            body = None
+        return error.code, body, None
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError) as error:
+        return None, None, f"{type(error).__name__}: {error}"[:300]
+
+
+async def default_fetch(url: str) -> tuple[int | None, bytes | None, str | None]:
+    return await asyncio.to_thread(_http_get, url, 20.0)
+
+
+def _utc_ms() -> int:
+    return time.time_ns() // 1_000_000
 
 
 def host_clock_state() -> dict[str, Any]:
@@ -192,6 +238,157 @@ async def run_stream_source(
             backoff = min(backoff * 2, tuning.backoff_max_seconds)
 
 
+@dataclass(slots=True)
+class PollingCounts:
+    requests: int = 0
+    ok: int = 0
+    failed: int = 0
+    rows: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {"requests": self.requests, "ok": self.ok, "failed": self.failed, "rows": self.rows}
+
+
+async def _poll_once(store: SourceStore, profile: perp_oi.PollingProfile, fetch: Fetch, counts: PollingCounts, *,
+                     kind: str, acquisition: str, url: str, window: list[int] | None,
+                     clock_ms: Callable[[], int]) -> dict[str, Any]:
+    """One request, stored as one raw line whatever its outcome; return the stored payload."""
+
+    requested_at = clock_ms()
+    status, body, error = await fetch(url)
+    received_at = clock_ms()
+    payload: dict[str, Any] = {
+        "request": {"kind": kind, "acquisition": acquisition, "url": url, "requested_at": requested_at,
+                    "window": window},
+        "status": status,
+    }
+    if body is not None:
+        text = body.decode("utf-8", "replace")
+        try:
+            payload["body"] = json.loads(text)
+        except ValueError:
+            payload["text"] = text[:TEXT_KEPT_CHARS]
+    if error is not None:
+        payload["error"] = error
+    ref = store.append(payload, rx_ms=received_at)
+    line = payload | {"rx": ref.rx, "session": ref.session_id, "seq": ref.seq}
+    counts.requests += 1
+    if perp_oi.venue_ok(profile, line):
+        counts.ok += 1
+        counts.rows += len(perp_oi.decode(profile, line))
+    else:
+        counts.failed += 1
+    return line
+
+
+async def _poll_history(store: SourceStore, profile: perp_oi.PollingProfile, fetch: Fetch, counts: PollingCounts, *,
+                        start_ms: int, end_ms: int, acquisition: str, stop: asyncio.Event, pause: float,
+                        clock_ms: Callable[[], int]) -> int | None:
+    """Fetch ``[start_ms, end_ms)`` page by page; return the latest bucket received, stop at the first failure."""
+
+    latest = None
+    for first, last in perp_oi.history_pages(profile, start_ms, end_ms):
+        if stop.is_set():
+            break
+        store.seal_due()
+        line = await _poll_once(store, profile, fetch, counts, kind=perp_oi.HISTORY, acquisition=acquisition,
+                                url=profile.history_url(first, last), window=[first, last], clock_ms=clock_ms)
+        if not perp_oi.venue_ok(profile, line):
+            break  # recorded as a failed sample; the next round asks again from the same bucket
+        buckets = perp_oi.bucket_starts(profile, line)
+        if buckets:
+            latest = max(buckets) if latest is None else max(latest, max(buckets))
+        if pause > 0:
+            await _wait_or_stop(stop, pause)
+    return latest
+
+
+async def run_polling_source(
+    store: SourceStore,
+    profile: perp_oi.PollingProfile,
+    *,
+    stop: asyncio.Event,
+    pressure: Callable[[], PressureReading],
+    fetch: Fetch = default_fetch,
+    clock_state: Callable[[], Mapping[str, Any]] = host_clock_state,
+    tuning: CollectorTuning | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+    clock_ms: Callable[[], int] = _utc_ms,
+    backfill_from_ms: int | None = None,
+) -> None:
+    """Poll one source until ``stop`` is set. ``store`` must be open.
+
+    The latest history bucket is asked for again on the next round (it may be the bucket
+    still open), so a bucket can be observed more than once; each is its own observation.
+    """
+
+    tuning = tuning or CollectorTuning()
+    live_every = tuning.live_seconds if tuning.live_seconds is not None else profile.live_seconds
+    history_every = tuning.history_seconds if tuning.history_seconds is not None else profile.history_seconds
+    backoff = tuning.backoff_initial_seconds
+    pending_backfill = backfill_from_ms
+    while not stop.is_set():
+        store.seal_due()
+        if not store.apply_pressure(pressure()):
+            await _wait_or_stop(stop, tuning.pressure_retry_seconds)
+            continue
+        store.start_session(clock_state(), detail={
+            "live_url": profile.live_url, "history_endpoint": profile.history_endpoint,
+            "profile_version": profile.profile_version,
+        })
+        counts = PollingCounts()
+        reason, detail = "clean_stop", {}
+        try:
+            now = clock_ms()
+            floor = perp_oi.history_floor(profile, now)
+            history_from = perp_oi.align(now - int(tuning.startup_history_seconds * 1000))
+            if floor is not None:
+                history_from = max(history_from, floor)
+            if pending_backfill is not None:
+                start = pending_backfill if floor is None else max(pending_backfill, floor)
+                if start < history_from:
+                    await _poll_history(store, profile, fetch, counts, start_ms=start, end_ms=history_from,
+                                        acquisition="backfill", stop=stop, pause=tuning.backfill_pause_seconds,
+                                        clock_ms=clock_ms)
+                pending_backfill = None  # once per process; a failed page is recorded, not retried here
+            next_live = next_history = last_pressure = monotonic()
+            while not stop.is_set():
+                tick = monotonic()
+                if tick - last_pressure >= tuning.pressure_check_seconds:
+                    last_pressure = tick
+                    if not store.apply_pressure(pressure()):
+                        reason = None  # the store ended the session as "pressure"
+                        break
+                store.seal_due()
+                if tick >= next_live:
+                    next_live = tick + live_every
+                    await _poll_once(store, profile, fetch, counts, kind=perp_oi.LIVE, acquisition="live",
+                                     url=profile.live_url, window=None, clock_ms=clock_ms)
+                if tick >= next_history:
+                    next_history = tick + history_every
+                    latest = await _poll_history(store, profile, fetch, counts, start_ms=history_from,
+                                                 end_ms=clock_ms() + 1, acquisition="history", stop=stop,
+                                                 pause=0, clock_ms=clock_ms)
+                    if latest is not None:
+                        history_from = max(history_from, latest)
+                if counts.ok:
+                    backoff = tuning.backoff_initial_seconds
+                await _wait_or_stop(stop, max(0.0, min(next_live, next_history) - monotonic()))
+        except asyncio.CancelledError:
+            if store.session_id is not None:
+                store.end_session("clean_stop", detail=counts.as_dict() | {"cancelled": True})
+            raise
+        except Exception as exc:  # an unexpected failure ends the session; the loop starts a new one
+            reason, detail = "error", {"error": f"{type(exc).__name__}: {exc}"[:300]}
+        if reason is not None and store.session_id is not None:
+            store.end_session(reason, detail=counts.as_dict() | detail)
+        if stop.is_set():
+            break
+        if reason != "clean_stop":
+            await _wait_or_stop(stop, backoff)
+            backoff = min(backoff * 2, tuning.backoff_max_seconds)
+
+
 async def run_family(
     root: Path,
     family: str,
@@ -201,11 +398,16 @@ async def run_family(
     pressure: Callable[[], PressureReading],
     sources: tuple[str, ...] | None = None,
     connect: Connect = default_connect,
+    fetch: Fetch = default_fetch,
     clock_state: Callable[[], Mapping[str, Any]] = host_clock_state,
     tuning: CollectorTuning | None = None,
     normalize_every_seconds: float = 300.0,
+    backfill_from_ms: int | None = None,
 ) -> None:
-    """Run every source of ``family`` (or ``sources``) until ``stop``; normalize sealed hours periodically."""
+    """Run every source of ``family`` (or ``sources``) until ``stop``; normalize sealed hours periodically.
+
+    ``backfill_from_ms`` (polling families only) asks each source once for its history from that instant.
+    """
 
     profiles = FAMILY_PROFILES.get(family)
     if profiles is None:
@@ -214,6 +416,9 @@ async def run_family(
     unknown = sorted(set(chosen) - set(profiles))
     if unknown:
         raise ValueError(f"unknown sources for {family}: {unknown}")
+    kind = FAMILY_KINDS[family]
+    if backfill_from_ms is not None and kind != "polling":
+        raise ValueError(f"family {family} has no history to backfill")
     stores = [
         SourceStore(root, family, source, collector_commit=collector_commit,
                     profile_version=profiles[source].profile_version)
@@ -228,19 +433,22 @@ async def run_family(
         async def normalizer() -> None:
             while not stop.is_set():
                 for store in opened:
-                    normalize_pending(store.base, profiles[store.source])
+                    normalize_pending(store.base, profiles[store.source], family)
                 await _wait_or_stop(stop, normalize_every_seconds)
 
-        await asyncio.gather(
-            normalizer(),
-            *(run_stream_source(store, profiles[store.source], stop=stop, pressure=pressure, connect=connect,
-                                clock_state=clock_state, tuning=tuning) for store in opened),
-        )
+        if kind == "stream":
+            tasks = [run_stream_source(store, profiles[store.source], stop=stop, pressure=pressure, connect=connect,
+                                       clock_state=clock_state, tuning=tuning) for store in opened]
+        else:
+            tasks = [run_polling_source(store, profiles[store.source], stop=stop, pressure=pressure, fetch=fetch,
+                                        clock_state=clock_state, tuning=tuning, backfill_from_ms=backfill_from_ms)
+                     for store in opened]
+        await asyncio.gather(normalizer(), *tasks)
     finally:
         for store in opened:
             store.close("clean_stop")
         for store in opened:
-            normalize_pending(store.base, profiles[store.source])
+            normalize_pending(store.base, profiles[store.source], family)
 
 
 def pressure_supplier(policy: PressurePolicyDefinition, root: Path, storage_root_id: str) -> Callable[[], PressureReading]:
@@ -252,12 +460,16 @@ def pressure_supplier(policy: PressurePolicyDefinition, root: Path, storage_root
 
 __all__ = [
     "CollectorTuning",
+    "FAMILY_KINDS",
     "FAMILY_PROFILES",
+    "Fetch",
     "PressurePolicyDefinition",
     "SourceRefusedError",
     "default_connect",
+    "default_fetch",
     "host_clock_state",
     "pressure_supplier",
     "run_family",
+    "run_polling_source",
     "run_stream_source",
 ]
