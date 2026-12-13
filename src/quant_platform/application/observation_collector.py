@@ -16,6 +16,10 @@ sessions is a gap: nothing is stored or invented for it.
   bucket received, and an explicit backfill (``backfill_from_ms``) once, page by
   page, marked ``backfill``. A family with a live request (``perp-oi``,
   ``depth-sample``) polls it at its cadence.
+- **Snapshot families** (``option-chain``): every ``snapshot_seconds`` the
+  requests of one venue are made in order (a response may add requests, e.g.
+  Binance OI per expiration) and stored **together as one raw line** with one
+  ``snapshot_id`` and its status (``complete``, ``incomplete``, ``failed``).
 
 Network access is injected (``connect``, ``fetch``); the defaults open a real
 WebSocket and a real HTTPS request.
@@ -37,7 +41,7 @@ from typing import Any
 
 from quant_platform.application.observation_normalize import normalize_pending
 from quant_platform.application.observation_pressure import observation_pressure_reading
-from quant_platform.observations import depth_sample, kline_1m, liquidation, perp_oi
+from quant_platform.observations import depth_sample, kline_1m, liquidation, option_chain, perp_oi
 from quant_platform.observations.pressure_gate import PressureReading
 from quant_platform.observations.store import SourceStore
 from quant_platform.operations.capacity import StorageRoot
@@ -45,10 +49,11 @@ from quant_platform.operations.pressure import PressurePolicyDefinition
 
 FAMILY_PROFILES: Mapping[str, Mapping[str, Any]] = {
     "liquidation": liquidation.PROFILES, "perp-oi": perp_oi.PROFILES, "depth-sample": depth_sample.PROFILES,
-    "kline-1m": kline_1m.PROFILES,
+    "kline-1m": kline_1m.PROFILES, "option-chain": option_chain.PROFILES,
 }
 FAMILY_KINDS: Mapping[str, str] = {
     "liquidation": "stream", "perp-oi": "polling", "depth-sample": "polling", "kline-1m": "polling",
+    "option-chain": "snapshot",
 }
 # The decoder module of each polling family: venue_ok and decode; with history also
 # window_start, history_floor, history_pages and bucket_starts.
@@ -80,6 +85,9 @@ class CollectorTuning:
     history_seconds: float | None = None
     startup_history_seconds: float = 7200.0
     backfill_pause_seconds: float = 0.25
+    # Snapshot families: None = the profile's cadence.
+    snapshot_seconds: float | None = None
+    request_pause_seconds: float = 0.2
 
 
 @dataclass(slots=True)
@@ -414,6 +422,133 @@ async def run_polling_source(
             backoff = min(backoff * 2, tuning.backoff_max_seconds)
 
 
+@dataclass(slots=True)
+class SnapshotCounts:
+    snapshots: int = 0
+    complete: int = 0
+    incomplete: int = 0
+    failed: int = 0
+    requests: int = 0
+    rows: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {"snapshots": self.snapshots, "complete": self.complete, "incomplete": self.incomplete,
+                "failed": self.failed, "requests": self.requests, "rows": self.rows}
+
+
+async def _fetch_response(fetch: Fetch, kind: str, url: str, clock_ms: Callable[[], int]) -> dict[str, Any]:
+    requested_at = clock_ms()
+    status, body, error = await fetch(url)
+    response: dict[str, Any] = {"kind": kind, "url": url, "requested_at": requested_at,
+                                "received_at": clock_ms(), "status": status}
+    if body is not None:
+        text = body.decode("utf-8", "replace")
+        try:
+            response["body"] = json.loads(text)
+        except ValueError:
+            response["text"] = text[:TEXT_KEPT_CHARS]
+    if error is not None:
+        response["error"] = error
+    return response
+
+
+async def take_snapshot(store: SourceStore, profile: option_chain.ChainProfile, fetch: Fetch, counts: SnapshotCounts,
+                        *, stop: asyncio.Event, pause: float, clock_ms: Callable[[], int]) -> dict[str, Any]:
+    """Make every request of one venue's snapshot and store them as one raw line; return the stored line.
+
+    A stop request lets the snapshot finish (a few seconds): it stays atomic. A cancellation loses it.
+    """
+
+    started_at = clock_ms()
+    pending = list(profile.requests)
+    responses: list[dict[str, Any]] = []
+    error = None
+    try:
+        while pending:
+            kind, url = pending.pop(0)
+            response = await _fetch_response(fetch, kind, url, clock_ms)
+            responses.append(response)
+            counts.requests += 1
+            if option_chain.response_ok(profile, response):
+                pending.extend(option_chain.expand(profile, kind, response["body"]))
+            if pending and pause > 0 and not stop.is_set():
+                await asyncio.sleep(pause)
+    except Exception as exc:  # a bug in one venue's snapshot is recorded in it, not raised past it
+        error = f"{type(exc).__name__}: {exc}"[:300]
+    status = "failed" if error is not None else option_chain.snapshot_status(profile, responses)
+    store.seal_due()
+    counts.snapshots += 1
+    snapshot_id = f"{store.session_id}-{counts.snapshots:06d}"
+    payload = {"snapshot_id": snapshot_id,
+               "snapshot": {"started_at": started_at, "finished_at": clock_ms(), "status": status,
+                            "requests": len(responses), "error": error, "responses": responses}}
+    ref = store.append(payload, rx_ms=payload["snapshot"]["finished_at"])
+    setattr(counts, status, getattr(counts, status) + 1)
+    line = payload | {"rx": ref.rx, "session": ref.session_id, "seq": ref.seq}
+    counts.rows += len(option_chain.decode(profile, line))
+    return line
+
+
+async def run_snapshot_source(
+    store: SourceStore,
+    profile: option_chain.ChainProfile,
+    *,
+    stop: asyncio.Event,
+    pressure: Callable[[], PressureReading],
+    fetch: Fetch = default_fetch,
+    clock_state: Callable[[], Mapping[str, Any]] = host_clock_state,
+    tuning: CollectorTuning | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+    clock_ms: Callable[[], int] = _utc_ms,
+) -> None:
+    """Snapshot one venue every ``snapshot_seconds`` until ``stop`` is set. ``store`` must be open.
+
+    The disk pressure is checked before every snapshot (``option-chain`` is a large family).
+    """
+
+    tuning = tuning or CollectorTuning()
+    every = tuning.snapshot_seconds if tuning.snapshot_seconds is not None else profile.snapshot_seconds
+    backoff = tuning.backoff_initial_seconds
+    while not stop.is_set():
+        store.seal_due()
+        if not store.apply_pressure(pressure()):
+            await _wait_or_stop(stop, tuning.pressure_retry_seconds)
+            continue
+        store.start_session(clock_state(), detail={
+            "requests": [url for _, url in profile.requests], "profile_version": profile.profile_version,
+            "oi_delay_status": profile.oi_delay.status,
+        })
+        counts = SnapshotCounts()
+        reason, detail = "clean_stop", {}
+        try:
+            next_snapshot = monotonic()
+            while not stop.is_set():
+                if not store.apply_pressure(pressure()):
+                    reason = None  # the store ended the session as "pressure"
+                    break
+                store.seal_due()
+                if monotonic() >= next_snapshot:
+                    next_snapshot = monotonic() + every
+                    await take_snapshot(store, profile, fetch, counts, stop=stop,
+                                        pause=tuning.request_pause_seconds, clock_ms=clock_ms)
+                    if counts.complete:
+                        backoff = tuning.backoff_initial_seconds
+                await _wait_or_stop(stop, max(0.0, next_snapshot - monotonic()))
+        except asyncio.CancelledError:
+            if store.session_id is not None:
+                store.end_session("clean_stop", detail=counts.as_dict() | {"cancelled": True})
+            raise
+        except Exception as exc:  # an unexpected failure ends the session; the loop starts a new one
+            reason, detail = "error", {"error": f"{type(exc).__name__}: {exc}"[:300]}
+        if reason is not None and store.session_id is not None:
+            store.end_session(reason, detail=counts.as_dict() | detail)
+        if stop.is_set():
+            break
+        if reason != "clean_stop":
+            await _wait_or_stop(stop, backoff)
+            backoff = min(backoff * 2, tuning.backoff_max_seconds)
+
+
 async def run_family(
     root: Path,
     family: str,
@@ -465,6 +600,9 @@ async def run_family(
         if kind == "stream":
             tasks = [run_stream_source(store, profiles[store.source], stop=stop, pressure=pressure, connect=connect,
                                        clock_state=clock_state, tuning=tuning) for store in opened]
+        elif kind == "snapshot":
+            tasks = [run_snapshot_source(store, profiles[store.source], stop=stop, pressure=pressure, fetch=fetch,
+                                         clock_state=clock_state, tuning=tuning) for store in opened]
         else:
             tasks = [run_polling_source(store, profiles[store.source], stop=stop, pressure=pressure, fetch=fetch,
                                         clock_state=clock_state, tuning=tuning, backfill_from_ms=backfill_from_ms)
@@ -498,5 +636,7 @@ __all__ = [
     "pressure_supplier",
     "run_family",
     "run_polling_source",
+    "run_snapshot_source",
+    "take_snapshot",
     "run_stream_source",
 ]

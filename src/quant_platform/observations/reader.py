@@ -41,7 +41,7 @@ import re
 import time
 from typing import Any
 
-from . import depth_sample, kline_1m, liquidation, perp_oi
+from . import depth_sample, kline_1m, liquidation, option_chain, perp_oi
 from .store import FAMILIES, ObservationStoreError, verify_sealed
 
 CURSOR_VERSION = "obs-cursor-v1"
@@ -85,6 +85,9 @@ FAMILY_READERS: dict[str, FamilyReader] = {
     "depth-sample": FamilyReader(depth_sample.PROFILES, depth_sample.decode, depth_sample.DECODER_VERSION, "polling",
                                  depth_sample.failure),
     "kline-1m": FamilyReader(kline_1m.PROFILES, kline_1m.decode, kline_1m.DECODER_VERSION, "polling", kline_1m.failure),
+    # One raw line is one snapshot: a page can exceed ``limit`` by the rows of its last snapshot.
+    "option-chain": FamilyReader(option_chain.PROFILES, option_chain.decode, option_chain.DECODER_VERSION, "snapshot",
+                                 option_chain.failure),
 }
 
 

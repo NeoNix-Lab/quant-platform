@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from quant_platform.canonical import canonical_bytes
-from quant_platform.observations import depth_sample, kline_1m, liquidation, perp_oi
+from quant_platform.observations import depth_sample, kline_1m, liquidation, option_chain, perp_oi
 from quant_platform.observations.store import verify_sealed
 
 LIQUIDATION_SCHEMA = pa.schema([
@@ -146,12 +146,59 @@ KLINE_1M_SCHEMA = pa.schema([
     ("profile_version", pa.string()),
 ])
 
+OPTION_CHAIN_SCHEMA = pa.schema([
+    ("source", pa.string()),
+    ("venue", pa.string()),
+    ("snapshot_id", pa.string()),
+    ("snapshot_status", pa.string()),
+    ("instrument", pa.string()),
+    ("underlying_asset", pa.string()),
+    ("expiry", pa.string()),
+    ("strike", pa.string()),
+    ("option_type", pa.string()),
+    ("settle_currency", pa.string()),
+    ("open_interest", pa.string()),
+    ("open_interest_field", pa.string()),
+    ("open_interest_unit", pa.string()),
+    ("open_interest_value", pa.string()),
+    ("open_interest_value_field", pa.string()),
+    ("open_interest_value_unit", pa.string()),
+    ("oi_source_ts", pa.int64()),
+    ("oi_delay_status", pa.string()),
+    ("oi_delay_ms", pa.int64()),
+    ("mark_iv", pa.string()),
+    ("mark_iv_field", pa.string()),
+    ("mark_iv_unit", pa.string()),
+    ("mark_price", pa.string()),
+    ("mark_price_field", pa.string()),
+    ("mark_price_unit", pa.string()),
+    ("underlying_price", pa.string()),
+    ("underlying_field", pa.string()),
+    ("underlying_kind", pa.string()),
+    ("last_price", pa.string()),
+    ("volume", pa.string()),
+    ("volume_field", pa.string()),
+    ("listed_in", pa.list_(pa.string())),
+    ("source_ts", pa.int64()),
+    ("source_ts_kind", pa.string()),
+    ("requested_at", pa.int64()),
+    ("received_at", pa.int64()),
+    ("available_at", pa.int64()),
+    ("session_id", pa.string()),
+    ("seq", pa.int64()),
+    ("raw_file", pa.string()),
+    ("raw_line", pa.int64()),
+    ("decoder_version", pa.string()),
+    ("profile_version", pa.string()),
+])
+
 # family -> (decoder module, Parquet schema, schema name)
 FAMILY_NORMALIZERS: dict[str, tuple[Any, pa.Schema, str]] = {
     "liquidation": (liquidation, LIQUIDATION_SCHEMA, "observation-liquidation-norm-v1"),
     "perp-oi": (perp_oi, PERP_OI_SCHEMA, "observation-perp-oi-norm-v1"),
     "depth-sample": (depth_sample, DEPTH_SAMPLE_SCHEMA, "observation-depth-sample-norm-v1"),
     "kline-1m": (kline_1m, KLINE_1M_SCHEMA, "observation-kline-1m-norm-v1"),
+    "option-chain": (option_chain, OPTION_CHAIN_SCHEMA, "observation-option-chain-norm-v1"),
 }
 
 

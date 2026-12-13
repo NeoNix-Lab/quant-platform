@@ -365,7 +365,7 @@ class NormalizeTests(CollectorTestCase):
         self.assertEqual(len(list((base / "norm" / liquidation.DECODER_VERSION).rglob("*.parquet"))), 1)
         self.assertFalse((base / "sessions" / "open.json").exists())
         with self.assertRaises(ValueError):
-            asyncio.run(run_family(self.root, "option-chain", collector_commit="c", stop=asyncio.Event(), pressure=lambda: NORMAL))
+            asyncio.run(run_family(self.root, "liquidation", collector_commit="c", stop=asyncio.Event(), pressure=lambda: NORMAL, sources=("okx-swap", "nope")))
 
     def test_the_cli_parses(self):
         result = subprocess.run([sys.executable, str(ROOT / "tools" / "observation_collector.py"), "--help"],
