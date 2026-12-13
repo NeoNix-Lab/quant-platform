@@ -147,8 +147,11 @@ OWNERS = {
     "quant_platform.application.validation_consumer": "application",
     "quant_platform.application.validation_transport": "application",
     "quant_platform.application.wave6_golden": "application",
+    "quant_platform.application.observation_collector": "application",
+    "quant_platform.application.observation_normalize": "application",
     "quant_platform.application.observation_pressure": "application",
     "quant_platform.observations": "observation",
+    "quant_platform.observations.liquidation": "observation",
     "quant_platform.observations.pressure_gate": "observation",
     "quant_platform.observations.store": "observation",
 }
@@ -314,7 +317,7 @@ APPLICATION = "quant_platform.application"
 THIRD_PARTY = {"psycopg", "pyarrow", "websockets"}
 # ADR-0068 section 7 / P03: declare long-running hosts individually. CLI and
 # proof scripts remain ordinary tools. P04b declared its single J03 worker here.
-SERVER_HOSTS = {"api_server", "live_ingest_server", "job_worker"}
+SERVER_HOSTS = {"api_server", "live_ingest_server", "job_worker", "observation_collector"}  # Q02 / ADR-0076 section 8
 
 # ASS-03 is complete when no tools bypass the application seam.
 TOOLS_PENDING_ASS03 = set()
