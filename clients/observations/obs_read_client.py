@@ -15,6 +15,7 @@ Use::
         while not page["complete"]:
             page = await client.query(..., after=page["cursor"])
         update = await client.follow(page["cursor"])
+        pain = await client.derive(view="option-max-pain", start=t0, end=t1, params={"expiry": "2026-12-25"})
 
 A cursor is the client's to keep (for example in a local cache keyed by it);
 reconnecting with it returns no line twice. A ``cursor_stale`` error means the
@@ -191,6 +192,16 @@ class ObsReadClient:
     async def follow(self, cursor: Mapping[str, Any], *, limit: int | None = None,
                      as_of: int | None = None) -> dict[str, Any]:
         return await self._call("follow", {"cursor": dict(cursor), "limit": limit, "as_of": as_of})
+
+    async def derive(self, *, view: str, start: int, end: int, sources: Sequence[str] | None = None,
+                     as_of: int | None = None, include_unsealed: bool = False,
+                     params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """A derived view (ADR-0076 section 6.2), computed by the server: the client only draws it."""
+
+        return await self._call("derive", {
+            "view": view, "sources": None if sources is None else list(sources), "start": start, "end": end,
+            "as_of": as_of, "include_unsealed": include_unsealed, "params": None if params is None else dict(params),
+        })
 
 
 __all__ = [

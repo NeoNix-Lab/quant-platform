@@ -94,7 +94,7 @@ _FAMILY_OPERATION_SCOPES = {
         ("admit", "manifest", "deliver", "acknowledge"), "j02.admitted_input.read",
     ),
     "j02-result-import-v1": dict.fromkeys(("upload_output", "submit"), "j02.result.submit"),
-    "obs-read-v1": dict.fromkeys(("sources", "query", "follow"), "j02.observations.read"),
+    "obs-read-v1": dict.fromkeys(("sources", "query", "follow", "derive"), "j02.observations.read"),  # derive: Q08
 }
 
 # ADR-0050 Amendment 1 (#247): the wire-level message-size ceiling, set

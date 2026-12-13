@@ -421,6 +421,25 @@ class ObsReadWssTests(_FamilyMtlsFixture):
         await self.serve(frozenset({OBS_READ_SCOPE}), session)
         self.assertEqual(1008, closed.get("code"))
 
+    async def test_a_derived_view_is_computed_by_the_server_under_the_same_scope(self):
+        results = {}
+
+        async def session(url):
+            async with ObsReadClient(url, self.client_context()) as client:
+                results["view"] = await client.derive(view="option-max-pain", start=T0, end=T0 + HOUR,
+                                                      sources=["deribit"], include_unsealed=True)
+                try:
+                    await client.derive(view="nope", start=T0, end=T0 + HOUR)
+                except RemoteConsumerApiError as error:
+                    results["refused"] = error.reason
+
+        await self.serve(frozenset({OBS_READ_SCOPE}), session)
+        view = results["view"]
+        self.assertEqual(("obs-read-v1-result", "derive", "option-max-pain-v1", "partial"),
+                         (view["schema"], view["operation"], view["view_version"], view["status"]))
+        self.assertEqual(["deribit"], view["points"][0]["sources_missing"])  # nothing collected: never zeros
+        self.assertEqual("unknown_view", results["refused"])
+
     async def test_a_reader_refusal_reaches_the_client_as_a_typed_error(self):
         errors = []
 

@@ -9,6 +9,9 @@ where optional):
 - ``query``: ``{"family", "sources", "axis", "start", "end", "as_of", "limit",
   "include_unsealed", "after"}``; times are UTC epoch milliseconds.
 - ``follow``: ``{"cursor", "limit", "as_of"}``.
+- ``derive`` (``Q08``): ``{"view", "sources", "start", "end", "as_of",
+  "include_unsealed", "params"}``; a derived view of section 6.2
+  (:mod:`quant_platform.observations.derived`), computed at one ``as_of``.
 
 The handler reads through :class:`quant_platform.observations.reader.ObservationReader`
 only: no catalog connection, no path on the wire. A result whose canonical
@@ -25,6 +28,7 @@ import hashlib
 from typing import Any
 
 from quant_platform.canonical import canonical_bytes
+from quant_platform.observations.derived import derive
 from quant_platform.observations.reader import ObservationReadError, ObservationReader
 
 from .api_transport_server import J02FamilyHandler
@@ -37,11 +41,12 @@ OBS_READ_RESPONSE_VERSION = OBS_READ_FAMILY + "-response-v1"
 OBS_READ_SCOPE = "j02.observations.read"
 OBS_READ_RESULT_SCHEMA = "obs-read-v1-result"
 OBS_READ_INLINE_BYTES = 1024 * 1024
-OPERATIONS = ("sources", "query", "follow")
+OPERATIONS = ("sources", "query", "follow", "derive")
 _REQUEST_KEYS = {
     "sources": frozenset(),
     "query": frozenset({"family", "sources", "axis", "start", "end", "as_of", "limit", "include_unsealed", "after"}),
     "follow": frozenset({"cursor", "limit", "as_of"}),
+    "derive": frozenset({"view", "sources", "start", "end", "as_of", "include_unsealed", "params"}),
 }
 _ERRORS = {
     "unknown_family": ConsumerErrorCode.SOURCE_NOT_FOUND,
@@ -78,6 +83,8 @@ def execute_obs_read(reader: ObservationReader, decoded: tuple[str, dict[str, An
             result = reader.sources()
         elif operation == "query":
             result = reader.query(**request)
+        elif operation == "derive":
+            result = derive(reader, **request)
         else:
             result = reader.follow(**request)
     except ObservationReadError as error:
@@ -100,7 +107,8 @@ def execute_obs_read(reader: ObservationReader, decoded: tuple[str, dict[str, An
     except FramedResultTransportError as error:
         raise ConsumerApiError(ConsumerErrorCode.RESULT_TOO_LARGE, "the result cannot be retained; lower the limit") from error
     first = frames[0]
-    summary = {key: result[key] for key in ("as_of", "availability", "cursor", "complete") if key in result}
+    summary = {key: result[key] for key in ("as_of", "availability", "cursor", "complete", "view", "view_version",
+                                            "status") if key in result}
     return {
         "delivery": "framed",
         "transfer": {
@@ -116,7 +124,7 @@ def obs_read_family_handlers(
     reader: ObservationReader, *, transfers: FramedResultTransferStore | None = None,
     inline_bytes: int = OBS_READ_INLINE_BYTES,
 ) -> dict[tuple[str, str, str], J02FamilyHandler]:
-    """The three routes of ``obs-read-v1``, all under :data:`OBS_READ_SCOPE`."""
+    """The routes of ``obs-read-v1``, all under :data:`OBS_READ_SCOPE`."""
 
     return {
         (OBS_READ_FAMILY, OBS_READ_REQUEST_VERSION, operation): J02FamilyHandler(
