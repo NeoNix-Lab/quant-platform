@@ -147,6 +147,10 @@ OWNERS = {
     "quant_platform.application.validation_consumer": "application",
     "quant_platform.application.validation_transport": "application",
     "quant_platform.application.wave6_golden": "application",
+    "quant_platform.application.observation_pressure": "application",
+    "quant_platform.observations": "observation",
+    "quant_platform.observations.pressure_gate": "observation",
+    "quant_platform.observations.store": "observation",
 }
 ALLOWED = {
     "shared": {"shared"},
@@ -165,12 +169,14 @@ ALLOWED = {
     "portfolio": {"portfolio", "execution", "shared"},
     "replay": {"replay", "access", "strategy", "execution", "portfolio", "shared"},
     "source": {"source", "producer", "shared"},
+    # ADR-0076: the observational tier is not canonical; it depends on nothing but shared.
+    "observation": {"observation", "shared"},
     # The application seam composes capabilities and owns no domain semantics.
     # Nothing may depend on it: it is the top of the owner graph.
     "application": {
         "application", "access", "representation", "feature", "producer", "operations", "validation",
         "source", "physical", "shared", "strategy", "execution", "portfolio", "replay",
-        "learning", "experiment"
+        "learning", "experiment", "observation"
     },
 }
 SHARED_STDLIB = {

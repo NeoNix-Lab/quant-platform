@@ -136,6 +136,16 @@ class CanonicalV1Tests(unittest.TestCase):
             "argument_ast": ast.dump(ast.parse("body", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
         }, {
+            "path": "src/quant_platform/observations/store.py",
+            "ordinal": 1, "scope": "_json_line",
+            "argument_ast": ast.dump(ast.parse("record", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "ordered-compact-ascii-line-v1", "allow_nan": False},
+        }, {
+            "path": "src/quant_platform/observations/store.py",
+            "ordinal": 2, "scope": "SourceStore._seal",
+            "argument_ast": ast.dump(ast.parse("manifest", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
             "path": "src/quant_platform/representation/bar_flow.py",
             "ordinal": 1, "scope": "BarFlowDefinitionV1.canonical_utf8_serialization",
             "argument_ast": ast.dump(ast.parse("self.canonical_payload", mode="eval").body, include_attributes=False),
@@ -152,6 +162,7 @@ class CanonicalV1Tests(unittest.TestCase):
         # #342: the feature-provider identity (ADR-0069 s7, the ADR-0068
         # sorted-compact-ascii-v1 profile) and the size bound of a bundle's JSON
         # documents; each is one declared call site, no new profile.
+        # #548 / ADR-0076 Q01: the observational raw line (ordered, one JSON line) and the sealed-file manifest.
         # A14e adds the L2 event-size encoding with the same declared profile;
         # it is a byte-size estimate, not an identity or a fixture change.
         self.assertEqual(sorted(expected + additional, key=lambda site: (site["path"], site["ordinal"])), sites)
