@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from quant_platform.canonical import canonical_bytes
 from quant_platform.observations.pressure_gate import PressureReading, acquisition_allowed
 
 if os.name == "nt":  # pragma: no cover - exercised on the platform it runs on
@@ -131,7 +132,9 @@ def _append_durable(path: Path, data: bytes) -> None:
 
 
 def _json_line(record: Mapping[str, Any]) -> bytes:
-    return (json.dumps(record, separators=(",", ":"), ensure_ascii=False, sort_keys=False) + "\n").encode("utf-8")
+    # Field order is the caller's (``rx``, ``session``, ``seq`` first, then the payload as received);
+    # non-ASCII characters are escaped, which keeps the JSON value unchanged.
+    return canonical_bytes(record, profile="ordered-compact-ascii-line-v1", allow_nan=False)
 
 
 def _complete_prefix_length(data: bytes) -> int:
@@ -309,9 +312,7 @@ class SourceStore:
             record["detail"] = dict(detail)
         self._append_session_record(record, started)
         self._session = {"session_id": session_id, "started_rx": started, "seq": 0, "last_rx": None}
-        _write_atomic(self.sessions_dir / "open.json", _json_line({
-            "session_id": session_id, "started_rx": started,
-        }))
+        _write_atomic(self.sessions_dir / "open.json", _json_line({"session_id": session_id, "started_rx": started}))
         return session_id
 
     def end_session(
@@ -494,7 +495,7 @@ class SourceStore:
             "bytes_dropped": bytes_dropped,
             "sealed_at": self._clock_ms(),
         }
-        _write_atomic(manifest_path, json.dumps(manifest, indent=1, sort_keys=True).encode("utf-8") + b"\n")
+        _write_atomic(manifest_path, canonical_bytes(manifest, profile="sorted-compact-ascii-v1", allow_nan=False) + b"\n")
         verify_sealed(manifest_path)
         plain.unlink()
         _fsync_dir(plain.parent)
