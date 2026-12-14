@@ -1,0 +1,40 @@
+[Unit]
+Description=Quant Platform observational collector (%i; ADR-0076, not canonical)
+Documentation=https://github.com/NeoNix-Lab/quant-platform/blob/main/docs/engineering/OBSERVATION_TIER_RUNBOOK.md
+After=network-online.target
+Wants=network-online.target
+# The root is a dedicated disk (OBSERVATION_TIER_RUNBOOK.md): without its mount the unit does not start, so it
+# never writes to the directory underneath on /srv.
+RequiresMountsFor=/srv/marketdata/observational
+
+[Service]
+Type=simple
+User=qp-obs
+Group=qp-obs
+WorkingDirectory=/opt/market-platform
+EnvironmentFile=/etc/quant-platform/observation-collector.env
+UMask=0027
+# One instance per ADR-0076 family; any other instance name is refused before the collector starts.
+ExecStartPre=/bin/sh -c 'case "%i" in liquidation|perp-oi|option-chain|depth-sample|kline-1m) exit 0;; *) exit 1;; esac'
+ExecStart=/opt/market-platform/.venv/bin/python /opt/market-platform/tools/observation_collector.py --family %i --root ${QP_OBS_ROOT} --storage-root-id ${QP_OBS_STORAGE_ROOT_ID} --collector-commit ${QP_OBS_CODE_REF} --pressure-available-bytes ${QP_OBS_PRESSURE_AVAILABLE_BYTES} --pressure-critical-available-bytes ${QP_OBS_PRESSURE_CRITICAL_AVAILABLE_BYTES} --pressure-exhausted-available-bytes ${QP_OBS_PRESSURE_EXHAUSTED_AVAILABLE_BYTES} --pressure-max-capacity-age-seconds ${QP_OBS_PRESSURE_MAX_CAPACITY_AGE_SECONDS}
+# ADR-0076 section 8: a collector is continuous only while it runs. A restart is a new session; the store's
+# recovery seals what an unclean stop left and records the interval as a gap.
+Restart=always
+RestartSec=10s
+KillSignal=SIGTERM
+TimeoutStopSec=90s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+# The only path it writes: the observational root (never the canonical tree, the catalog or a checkpoint).
+ReadWritePaths=/srv/marketdata/observational
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

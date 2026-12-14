@@ -482,6 +482,49 @@ class ObservationReader:
             "cursor": next_cursor, "complete": complete,
         }
 
+    def coverage(self, *, family: str, sources: Sequence[str] | None, start: int, end: int,
+                 as_of: int | None = None) -> dict[str, Any]:
+        """What was collected in ``[start, end)`` on the receive-time axis, without returning rows (atom ``Q10``).
+
+        Per source: the sessions overlapping the window with their end reasons, the gaps, and the sealed
+        hours received in the window with their lines and failed samples (a polling or snapshot family's
+        recorded requests without a usable response). The soak evidence of ADR-0076 section 10 reads this.
+        """
+
+        if type(start) is not int or type(end) is not int or start >= end:
+            raise ObservationReadError("invalid_window", "the window must be [start, end) with start < end, in ms")
+        as_of, _ = self._as_of_and_limit(as_of, None)
+        reader = self._family(family)
+        result = []
+        for source in self._sources(family, sources):
+            sessions, gaps = self._coverage(family, [source], start, min(end, as_of), as_of)
+            sealed_hours = lines = failed = 0
+            for entry in self._raw_files(family, source):
+                if entry.sealed is None:
+                    continue
+                manifest = self._manifest(entry.sealed)
+                if (not manifest["line_count"] or manifest["sealed_at"] > as_of
+                        or manifest["last_rx"] < start or manifest["first_rx"] >= end):
+                    continue
+                sealed_hours += 1
+                for line in self._lines_of(source, entry, include_unsealed=False):
+                    if not start <= line.record["rx"] < end:
+                        continue
+                    lines += 1
+                    if reader.failure is not None and reader.failure(reader.profiles[source], line.record) is not None:
+                        failed += 1
+            end_reasons: dict[str, int] = {}
+            for session in sessions:
+                key = session["end_reason"] or "open"
+                end_reasons[key] = end_reasons.get(key, 0) + 1
+            gap_ms = [g["end"] - g["start"] for g in gaps]
+            result.append({
+                "source": source, "sessions": len(sessions), "end_reasons": dict(sorted(end_reasons.items())),
+                "gaps": len(gaps), "gap_ms_total": sum(gap_ms), "gap_ms_longest": max(gap_ms, default=0),
+                "sealed_hours": sealed_hours, "lines": lines, "failed_samples": failed,
+            })
+        return {"family": family, "start": start, "end": end, "as_of": as_of, "sources": result}
+
     # ------------------------------------------------------------------ internals
 
     def _as_of_and_limit(self, as_of: Any, limit: Any) -> tuple[int, int]:
