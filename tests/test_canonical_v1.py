@@ -151,13 +151,23 @@ class CanonicalV1Tests(unittest.TestCase):
             "argument_ast": ast.dump(ast.parse("result", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
         }, {
+            "path": "src/quant_platform/observations/desktop_import.py",
+            "ordinal": 1, "scope": "run_import",
+            "argument_ast": ast.dump(ast.parse("ledger", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
             "path": "src/quant_platform/observations/store.py",
             "ordinal": 1, "scope": "_json_line",
             "argument_ast": ast.dump(ast.parse("record", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "ordered-compact-ascii-line-v1", "allow_nan": False},
         }, {
             "path": "src/quant_platform/observations/store.py",
-            "ordinal": 2, "scope": "SourceStore._seal",
+            "ordinal": 2, "scope": "write_sealed_file",
+            "argument_ast": ast.dump(ast.parse("manifest", mode="eval").body, include_attributes=False),
+            "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
+        }, {
+            "path": "src/quant_platform/observations/store.py",
+            "ordinal": 3, "scope": "SourceStore._seal",
             "argument_ast": ast.dump(ast.parse("manifest", mode="eval").body, include_attributes=False),
             "parameters": {"profile": "sorted-compact-ascii-v1", "allow_nan": False},
         }, {
@@ -180,6 +190,7 @@ class CanonicalV1Tests(unittest.TestCase):
         # #548 / ADR-0076 Q01: the observational raw line (ordered, one JSON line) and the sealed-file manifest.
         # #550 / Q02: the venue detail column of a normalized liquidation row.
         # #552 / Q07: the obs-read-v1 result identity material and the inline-size test.
+        # #564 / Q09: the desktop import ledger and the manifest of a file sealed whole by the import (same profile).
         # A14e adds the L2 event-size encoding with the same declared profile;
         # it is a byte-size estimate, not an identity or a fixture change.
         self.assertEqual(sorted(expected + additional, key=lambda site: (site["path"], site["ordinal"])), sites)

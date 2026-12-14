@@ -182,12 +182,20 @@ class ObsReadClient:
 
     async def query(self, *, family: str, axis: str, start: int, end: int, sources: Sequence[str] | None = None,
                     as_of: int | None = None, limit: int | None = None, include_unsealed: bool = False,
-                    after: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        return await self._call("query", {
+                    after: Mapping[str, Any] | None = None, origin: str | None = None) -> dict[str, Any]:
+        """Rows of the server's observations, or of the desktop import ``origin`` names (``sources()["imports"]``).
+
+        An import query serves only what no server session covers, and says so in ``overlap``.
+        """
+
+        body = {
             "family": family, "sources": None if sources is None else list(sources), "axis": axis,
             "start": start, "end": end, "as_of": as_of, "limit": limit,
             "include_unsealed": include_unsealed, "after": None if after is None else dict(after),
-        })
+        }
+        if origin is not None:
+            body["origin"] = origin
+        return await self._call("query", body)
 
     async def follow(self, cursor: Mapping[str, Any], *, limit: int | None = None,
                      as_of: int | None = None) -> dict[str, Any]:
