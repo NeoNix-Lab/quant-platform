@@ -27,6 +27,14 @@ return a usable response, placed on the receive-time axis (a ``query`` keeps
 those received in ``[start, end)`` whatever its axis; a ``follow`` keeps all it
 consumed). Within a session of a polling family only the sample instants are
 observed: the interval between two samples is not, and nothing is filled.
+
+Desktop imports (ADR-0076 section 7; atom ``Q09``) are never merged into the
+server's observations. ``sources`` lists them; a ``query`` reads one only when
+its ``origin`` names it, and then serves the import's own rows, sessions and gaps
+with ``origin: "desktop-import"``, **preferring the server**: an imported row or
+failed sample received inside a server session of its source is not served, and
+the server-covered intervals are reported as ``overlap`` with what was dropped.
+Its cursor carries the ``origin``; an import does not grow, so it is not followed.
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ import time
 from typing import Any
 
 from . import depth_sample, kline_1m, liquidation, option_chain, perp_oi
+from .desktop_import import IMPORT_ID_RE, IMPORTS_DIR, ORIGIN as IMPORT_ORIGIN, import_dirs, read_ledger
 from .store import FAMILIES, ObservationStoreError, verify_sealed
 
 CURSOR_VERSION = "obs-cursor-v1"
@@ -330,13 +339,39 @@ class ObservationReader:
                     "sealed_hours": sealed_hours,
                     "last_session": sessions[-1] if sessions else None,
                 })
-        return {"as_of": now, "sources": result}
+        return {"as_of": now, "sources": result, "imports": self._imports(now)}
+
+    def _imports(self, now: int) -> list[dict[str, Any]]:
+        imports = []
+        for directory in import_dirs(self._root):
+            ledger = read_ledger(directory)
+            if ledger.get("sealed_at") is None or ledger["sealed_at"] > now:
+                continue
+            served = {}
+            for output in ledger.get("outputs", []):
+                key = (output["family"], output["source"])
+                entry = served.setdefault(key, {"family": key[0], "source": key[1], "sealed_hours": 0, "lines": 0})
+                entry["sealed_hours"] += 1
+                entry["lines"] += output["lines"]
+            imports.append({
+                "import_id": ledger["import_id"], "origin": ledger["origin"], "host": ledger.get("host"),
+                "tool_commit": ledger.get("tool_commit"), "available_at": ledger["sealed_at"],
+                "files": dict(sorted(ledger.get("counts", {}).items())),
+                "sources": [served[key] for key in sorted(served)],
+            })
+        return imports
 
     def query(self, *, family: str, sources: Sequence[str] | None, axis: str, start: int, end: int,
               as_of: int | None = None, limit: int | None = None, include_unsealed: bool = False,
-              after: Any = None) -> dict[str, Any]:
-        """Rows in ``[start, end)`` on ``axis`` available at ``as_of``, with gaps, sessions and a cursor."""
+              after: Any = None, origin: str | None = None) -> dict[str, Any]:
+        """Rows in ``[start, end)`` on ``axis`` available at ``as_of``, with gaps, sessions and a cursor.
 
+        ``origin`` names a desktop import to read instead of the server's observations.
+        """
+
+        if origin is not None:
+            return self._query_import(origin, family=family, sources=sources, axis=axis, start=start, end=end,
+                                      as_of=as_of, limit=limit, include_unsealed=include_unsealed, after=after)
         if axis not in AXES:
             raise ObservationReadError("invalid_axis", "axis must be source_ts or received_at")
         if type(start) is not int or type(end) is not int or start >= end:
@@ -367,15 +402,70 @@ class ObservationReader:
         sessions, gaps = self._coverage(family, chosen, start if axis == "received_at" else rx_lo,
                                         min(end if axis == "received_at" else rx_hi, as_of), as_of)
         return {
-            "family": family, "sources": chosen, "axis": axis, "start": start, "end": end,
+            "family": family, "sources": chosen, "axis": axis, "start": start, "end": end, "origin": "server",
             "as_of": as_of, "availability": availability, "rows": rows, "gaps": gaps,
             "failed_samples": failed, "sessions": sessions, "cursor": cursor, "complete": complete,
             "scan": {"received_from": rx_lo, "received_to": rx_hi},
         }
 
+    def _query_import(self, origin: Any, *, after: Any, **request: Any) -> dict[str, Any]:
+        if not isinstance(origin, str) or not IMPORT_ID_RE.match(origin):
+            raise ObservationReadError("unknown_import", "origin must name a desktop import")
+        directory = self._root / IMPORTS_DIR / origin
+        if directory not in import_dirs(self._root):
+            raise ObservationReadError("unknown_import", "no finished import has this id")
+        inner_after = None
+        if after is not None:
+            if type(after) is not dict or after.get("origin") != origin:
+                raise ObservationReadError("invalid_cursor", "the cursor belongs to another origin")
+            inner_after = {key: value for key, value in after.items() if key != "origin"}
+        imported = ObservationReader(directory, clock_ms=self._clock_ms, families=self._families)
+        imported._verified = self._verified
+        result = imported.query(after=inner_after, **request)
+        as_of = result["as_of"]
+        lo, hi = ((result["start"], result["end"]) if result["axis"] == "received_at"
+                  else (result["scan"]["received_from"], result["scan"]["received_to"]))
+        hi = min(hi, as_of)
+        covered: dict[str, list[tuple[int, int]]] = {}
+        for source in result["sources"]:
+            covered[source] = sorted(
+                (s["started_rx"], as_of if s["ended_rx"] is None else s["ended_rx"])
+                for s in self._sessions(result["family"], source, as_of))
+
+        def server_interval(source: str, rx: int) -> tuple[int, int] | None:
+            return next(((a, b) for a, b in covered[source] if a <= rx < b), None)
+
+        dropped: dict[tuple[str, int, int], list[int]] = {}
+
+        def keep(item: dict[str, Any], slot: int) -> bool:
+            interval = server_interval(item["source"], item["received_at"])
+            if interval is None:
+                return True
+            dropped.setdefault((item["source"], *interval), [0, 0])[slot] += 1
+            return False
+
+        tag = {"origin": IMPORT_ORIGIN, "import_id": origin}
+        rows = [row | tag for row in result["rows"] if keep(row, 0)]
+        failed = [sample | tag for sample in result["failed_samples"] if keep(sample, 1)]
+        overlap = []
+        for source, intervals in covered.items():
+            for a, b in intervals:
+                if b <= lo or a >= hi:
+                    continue
+                rows_dropped, failed_dropped = dropped.get((source, a, b), [0, 0])
+                overlap.append({"source": source, "axis": "received_at", "start": max(a, lo), "end": min(b, hi),
+                                "rows_dropped": rows_dropped, "failed_samples_dropped": failed_dropped})
+        cursor = dict(result["cursor"]) | {"origin": origin}
+        return result | {
+            "origin": IMPORT_ORIGIN, "import_id": origin, "rows": rows, "failed_samples": failed,
+            "sessions": [session | tag for session in result["sessions"]], "overlap": overlap, "cursor": cursor,
+        }
+
     def follow(self, *, cursor: Any, limit: int | None = None, as_of: int | None = None) -> dict[str, Any]:
         """What became available after ``cursor``, on the ``received`` path, with gaps and sessions."""
 
+        if type(cursor) is dict and "origin" in cursor:
+            raise ObservationReadError("invalid_cursor", "an import does not grow: query it, do not follow it")
         family, availability, positions = self._decode_cursor(cursor)
         if availability != "received":
             raise ObservationReadError("invalid_cursor", "follow continues a cursor of the received path")

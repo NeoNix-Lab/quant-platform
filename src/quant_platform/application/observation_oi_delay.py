@@ -17,46 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from quant_platform.observations import option_chain
+from quant_platform.observations.desktop_import import desktop_snapshot_line
 from quant_platform.observations.reader import MAX_LIMIT, ObservationReader
 
 # lags in snapshot intervals: every interval up to 1 h, then every 30 min up to 12 h
 DEFAULT_LAG_STEPS: tuple[int, ...] = tuple(range(0, 13)) + tuple(range(18, 145, 6))
 DESKTOP_VENUES = {"deribit": "deribit", "bybit-option": "bybit", "binance-option": "binance", "okx-option": "okx"}
-
-
-def _kind_of(profile: option_chain.ChainProfile, url: str) -> str | None:
-    for kind, known in profile.requests:
-        if url == known:
-            return kind
-    if profile.venue == "binance" and "/openInterest?" in url:
-        return "open_interest"
-    return None
-
-
-def desktop_snapshot_line(profile: option_chain.ChainProfile, document: dict[str, Any], *, name: str,
-                          number: int) -> dict[str, Any] | None:
-    """One desktop-cache run document as a snapshot line the decoder reads (``None`` if it has no response)."""
-
-    responses = []
-    for entry in document.get("responses") or []:
-        kind = _kind_of(profile, str(entry.get("url", "")))
-        if kind is None:
-            continue
-        response = {"kind": kind, "url": entry["url"], "requested_at": entry.get("requested_ms"),
-                    "received_at": entry.get("received_ms"), "status": entry.get("status")}
-        if "body" in entry:
-            response["body"] = entry["body"]
-        if "error" in entry:
-            response["error"] = entry["error"]
-        responses.append(response)
-    received = [r["received_at"] for r in responses if isinstance(r.get("received_at"), int)]
-    if not received:
-        return None
-    started = [r["requested_at"] for r in responses if isinstance(r.get("requested_at"), int)]
-    status = option_chain.snapshot_status(profile, responses)
-    return {"rx": max(received), "session": "desktop-cache", "seq": number, "snapshot_id": name,
-            "snapshot": {"started_at": min(started) if started else max(received), "status": status,
-                         "responses": responses}}
 
 
 def desktop_rows(cache_dir: Path, source: str, *, start_ms: int, end_ms: int) -> list[dict[str, Any]]:

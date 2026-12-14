@@ -57,7 +57,7 @@ else:  # pragma: no cover
 
 FAMILIES = ("liquidation", "perp-oi", "option-chain", "depth-sample", "kline-1m")
 END_REASONS = ("clean_stop", "disconnect", "error", "unclean_stop", "pressure", "source_refused")
-SEALED_BY = ("hour_end", "stop", "recovery")
+SEALED_BY = ("hour_end", "stop", "recovery", "import")  # "import": ADR-0076 section 7 (Q09)
 MANIFEST_SCHEMA = "observation-raw-manifest-v1"
 SESSION_SCHEMA = "observation-session-v1"
 RESERVED_KEYS = frozenset({"rx", "session", "seq"})
@@ -193,6 +193,64 @@ def verify_sealed(manifest_path: Path) -> dict[str, Any]:
         if summary[key] != manifest[key]:
             raise ObservationStoreError(f"{sealed_path}: {key} differs from the manifest")
     return manifest
+
+
+def encode_line(record: Mapping[str, Any]) -> bytes:
+    """One raw line as the store writes it (field order kept, ASCII, newline-terminated)."""
+
+    return _json_line(record)
+
+
+def write_sealed_file(
+    directory: Path,
+    stem: str,
+    content: bytes,
+    *,
+    family: str,
+    source: str,
+    collector_commit: str | None,
+    profile_version: str | None,
+    sealed_by: str,
+    sealed_at: int,
+) -> Path:
+    """Seal ``content`` (lines from :func:`encode_line`) as ``<directory>/<stem>.jsonl.gz`` with its manifest.
+
+    Returns the manifest path. The writer of a tree that is built once and never appended to (the desktop import,
+    ADR-0076 section 7): same bytes, digest and manifest as a collector's seal. An
+    existing file is never replaced.
+    """
+
+    if sealed_by not in SEALED_BY:
+        raise ObservationStoreError(f"unknown sealed_by: {sealed_by!r}")
+    if not _STEM_RE.match(stem) or not content or not content.endswith(b"\n"):
+        raise ObservationStoreError("a sealed file needs an hour stem and at least one line")
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    sealed_path = directory / f"{stem}.jsonl.gz"
+    manifest_path = directory / f"{stem}.manifest.json"
+    if sealed_path.exists() or manifest_path.exists():
+        raise ObservationStoreError(f"{sealed_path}: already sealed; a sealed file is never replaced")
+    sealed = _sealed_bytes(content)
+    _write_atomic(sealed_path, sealed)
+    manifest = {
+        "schema": MANIFEST_SCHEMA,
+        "family": family,
+        "source": source,
+        "raw_file": sealed_path.name,
+        "sealed_sha256": _sha256(sealed),
+        "sealed_bytes": len(sealed),
+        "content_sha256": _sha256(content),
+        "content_bytes": len(content),
+        **_summarize_lines(content),
+        "collector_commit": collector_commit,
+        "profile_version": profile_version,
+        "sealed_by": sealed_by,
+        "bytes_dropped": 0,
+        "sealed_at": sealed_at,
+    }
+    _write_atomic(manifest_path, canonical_bytes(manifest, profile="sorted-compact-ascii-v1", allow_nan=False) + b"\n")
+    verify_sealed(manifest_path)
+    return manifest_path
 
 
 class SourceStore:

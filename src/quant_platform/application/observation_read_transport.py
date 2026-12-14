@@ -7,7 +7,9 @@ where optional):
 
 - ``sources``: ``{}``.
 - ``query``: ``{"family", "sources", "axis", "start", "end", "as_of", "limit",
-  "include_unsealed", "after"}``; times are UTC epoch milliseconds.
+  "include_unsealed", "after"}``; times are UTC epoch milliseconds. ``Q09`` adds one
+  optional key, ``origin``: the id of a desktop import (listed by ``sources``) to
+  read instead of the server's observations; without it the request is unchanged.
 - ``follow``: ``{"cursor", "limit", "as_of"}``.
 - ``derive`` (``Q08``): ``{"view", "sources", "start", "end", "as_of",
   "include_unsealed", "params"}``; a derived view of section 6.2
@@ -48,10 +50,12 @@ _REQUEST_KEYS = {
     "follow": frozenset({"cursor", "limit", "as_of"}),
     "derive": frozenset({"view", "sources", "start", "end", "as_of", "include_unsealed", "params"}),
 }
+_OPTIONAL_KEYS = {"query": frozenset({"origin"})}
 _ERRORS = {
     "unknown_family": ConsumerErrorCode.SOURCE_NOT_FOUND,
     "family_not_served": ConsumerErrorCode.SOURCE_NOT_FOUND,
     "unknown_source": ConsumerErrorCode.SOURCE_NOT_FOUND,
+    "unknown_import": ConsumerErrorCode.SOURCE_NOT_FOUND,
     "integrity_failure": ConsumerErrorCode.INTEGRITY_FAILURE,
 }
 
@@ -63,7 +67,8 @@ def _invalid(message: str = "the request is not valid") -> ConsumerApiError:
 def decode_obs_read_request(operation: str, body: Any) -> tuple[str, dict[str, Any]]:
     """Check the closed request shape; the reader checks the values."""
 
-    if type(body) is not dict or set(body) != _REQUEST_KEYS[operation]:
+    required = _REQUEST_KEYS[operation]
+    if type(body) is not dict or not required <= set(body) <= required | _OPTIONAL_KEYS.get(operation, frozenset()):
         raise _invalid("the request fields do not match the operation")
     return operation, dict(body)
 
