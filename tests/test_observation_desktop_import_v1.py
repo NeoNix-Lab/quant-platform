@@ -80,6 +80,8 @@ def build_cache(cache: Path) -> None:
          "reason": "ConnectionClosedError: no close frame received or sent", "closed_at": iso(T0 + 20 * MIN)},
         {"feed": "bybit_linear", "opened_at": iso(T0 + HOUR), "messages": 4, "kept": 2,
          "reason": "ConnectionClosedError: no close frame received or sent", "closed_at": iso(T0 + 150 * MIN)},
+        {"feed": "bybit_linear", "opened_at": iso(T0 + 160 * MIN), "messages": 0, "kept": 0,
+         "reason": "ConnectionClosedError: no close frame received or sent", "closed_at": iso(T0 + 170 * MIN)},
     )), encoding="utf-8")
     (cache / "liquidations" / "raw" / "_recorder.lock").write_bytes(b"")
     (cache / "liquidations" / "1m").mkdir(parents=True)
@@ -226,6 +228,12 @@ class SessionAndReadTests(ImportCase):
                          (T0 + 2 * HOUR, "import_boundary"))
         self.assertEqual([(g["start"], g["end"]) for g in page["gaps"]],
                          [(T0, T0 + 5_000), (T0 + 20 * MIN, T0 + HOUR), (T0 + 2 * HOUR, T0 + 3 * HOUR)])
+
+    def test_a_connection_that_received_nothing_claims_no_coverage(self):
+        ledger = self.run_import().ledger
+        self.assertEqual(ledger["sessions_not_claimed"], [{
+            "family": "liquidation", "source": "bybit-linear", "desktop_session": f"desktop-bybit_linear-{T0 + 160 * MIN}",
+            "reason": "no_message_received", "interval": [T0 + 160 * MIN, T0 + 170 * MIN]}])
 
     def test_available_at_is_the_import_time_and_as_of_is_respected(self):
         result = self.run_import()

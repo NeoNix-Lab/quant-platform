@@ -30,7 +30,9 @@ what a server session covers (:meth:`ObservationReader.query`, ``origin``).
 became readable on the server.
 
 Coverage is claimed only where the desktop recorded it: a liquidation session is
-the interval of a closed desktop connection record, minus the hours whose file is
+the interval of a closed desktop connection record that received at least one
+message (one that received nothing proves no liveness and is listed as not
+claimed), minus the hours whose file is
 not part of this import (open, refused, or imported before) and minus what an
 earlier import already claimed; a line outside every recorded session is kept
 but covers nothing (``desktop-unrecorded``). An option-chain run is a session from
@@ -443,6 +445,7 @@ def run_import(
     stats: dict[str, Any] = {}
     outputs: list[dict[str, Any]] = []
     claims: list[dict[str, Any]] = []
+    unclaimed: list[dict[str, Any]] = []
     sealed_at = clock()
 
     # 3. liquidations: lines, sessions, coverage.
@@ -466,6 +469,12 @@ def run_import(
         not_here = [(f.hour, f.hour + _HOUR_MS) for f in hours if f.status != "imported" and f.hour is not None]
         segments: list[tuple[int, int, str, dict[str, Any], str]] = []
         for record in desktop_sessions:
+            if type(record["messages"]) is not int or record["messages"] < 1:
+                # Nothing at all was received (no ack, no pong, no event): the connection proves no
+                # liveness, so "nothing was pushed" cannot be claimed for its interval.
+                unclaimed.append({"family": "liquidation", "source": source, "desktop_session": record["id"],
+                                  "reason": "no_message_received", "interval": [record["opened"], record["closed"]]})
+                continue
             holes = not_here + earlier.claimed.get((source, record["id"]), [])
             pieces = _subtract((record["opened"], record["closed"]), holes)
             if not pieces:
@@ -564,6 +573,7 @@ def run_import(
         "files": [f.ledger() for f in files],
         "counts": counts,
         "sessions": claims,
+        "sessions_not_claimed": unclaimed,
         "outputs": outputs,
         "stats": stats,
     }
