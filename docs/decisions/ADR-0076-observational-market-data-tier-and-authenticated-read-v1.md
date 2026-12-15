@@ -334,3 +334,42 @@ Implementation of the atoms is authorized by a governance reconciliation (a sepa
 - CVD: it comes from the Quantower provider's volume analysis; no multi-exchange tick history is implied.
 - Changes to the running live trades ingest, including its code-ref label and its acquisition mode (separate operator
   issue).
+
+## Amendment 1 - Retention: keep everything and add storage
+
+**Status:** ACCEPTED (decided by the maintainer on 2026-12-14: "Aggiungo disco"; recorded by governance issue #568)
+**Date:** 2026-12-15
+
+Decides section 9 item 1 (retention and the disk budget) and nothing else. Sections 1 to 8 and 10, the acceptance record
+and section 9 items 2 and 3 (instruments beyond BTC, canonical admission) are unchanged. It changes no contract, no
+schema, no fixture and no code.
+
+### A1.1 Decision
+
+1. Of the three options of section 9 item 1, the maintainer chose **keep everything and add storage**. Nothing in the
+   observational tier is deleted: not raw lines, not sealed hours, not manifests, not session records, not normalized
+   data, not desktop imports.
+2. The maintainer adds a dedicated disk to the server, mounted at `/srv/marketdata/observational`. The collectors' unit
+   requires that mount (`RequiresMountsFor`), so the tier never writes to the canonical volume by accident
+   (`docs/engineering/OBSERVATION_TIER_RUNBOOK.md`).
+3. No retention, compaction or deletion tool is authorized for the tier. The pressure stop of section 2 (ADR-0028) stays
+   the protection of canonical data and of the host.
+
+### A1.2 Inputs at the decision
+
+- Option chains: about 128 MB/day compressed on the maintainer's PC, about 47 GB/year (F3).
+- Depth samples: about 130 MB/day for the two venues, raw plus normalized, from a 120 s smoke (`Q05`, PR #557).
+- Free space on `/srv`: 88 GiB (2026-12-13).
+
+These are short measurements, not a capacity claim.
+
+### A1.3 Not claimed
+
+- The disk is an operator action, not a platform guarantee; at this amendment it is not yet installed.
+- No daily growth on the server is measured; that is the `Q10` soak.
+
+### A1.4 Reopen trigger (not authorized here)
+
+The `Q10` soak report (`observation-soak-evidence-v1`) gives `bytes_per_day` per family and `days_to_exhaust_free`.
+When either crosses a threshold the maintainer sets, section 9 item 1 reopens with its other options (raw kept N days
+once the normalized hours are verified, or a lower cadence), through a new amendment.
