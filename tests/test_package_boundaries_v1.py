@@ -150,6 +150,7 @@ OWNERS = {
     "quant_platform.application.observation_collector": "application",
     "quant_platform.application.observation_import": "application",
     "quant_platform.application.observation_normalize": "application",
+    "quant_platform.application.observation_soak": "application",
     "quant_platform.application.observation_oi_delay": "application",
     "quant_platform.application.observation_pressure": "application",
     "quant_platform.application.observation_read_transport": "application",
