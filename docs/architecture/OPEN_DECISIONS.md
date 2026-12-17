@@ -2,7 +2,7 @@
 
 This document records only decisions that are still live or intentionally deferred. Accepted ADRs/contracts remain semantic authority; [`../product/CAPABILITY_DAG.md`](../product/CAPABILITY_DAG.md) records which atoms each decision blocks and when a branch of a gate family is activated.
 
-## Inventory checkpoint — DG-N/DG-O closeout (#527)
+## Inventory checkpoint — DG-Q interim reconciliation (#568)
 
 Recomputed from the union of the actual DAG rows and checked against expanded
 Capability Map rows, preserving both parents' accepted credits. No new atom,
@@ -11,16 +11,19 @@ capability or follow-on authorization is created. DG-K/DG-K2 are already on main
 The [scope verifier](../../SCOPE.md#executable-governance-verification) captures both OIDs.
 
 ```text
-TOTAL_ATOMS                     = 132
-CLASSIFIED_ATOMS                = 132
+TOTAL_ATOMS                     = 142
+CLASSIFIED_ATOMS                = 142
 UNCLASSIFIED_GAPS               = 0
-SEMANTIC_FROZEN_OR_RESOLVED     = 120 / 132 = 90.9%
+SEMANTIC_FROZEN_OR_RESOLVED     = 130 / 142 = 91.5%
 OPEN_BLOCKING                   = 3
 OPEN_DEFERABLE                  = 9
-ROADMAP_DEFINED                 = 120 + 3 + 9 = 132
-ROADMAP_PLANNING_COMPLETENESS   = 132 / 132 = 100%
-IMPLEMENTATION_COMPLETE         = 110 / 132 = 83.3%
+ROADMAP_DEFINED                 = 130 + 3 + 9 = 142
+ROADMAP_PLANNING_COMPLETENESS   = 142 / 142 = 100%
+IMPLEMENTATION_COMPLETE         = 119 / 142 = 83.8%
 ```
+
+The block above stood at the DG-N/DG-O closeout (#527, 132 atoms) and was not refreshed by the DG-Q registration (#546); #568 recomputes it from the
+DAG tables by script (142 atoms, `Q01`-`Q09` credited), equal to `CAPABILITY_DAG.md`, `CAPABILITY_MAP.md` and `ROADMAP.md`.
 
 ## Resolved foundation — reference only
 
@@ -1006,19 +1009,28 @@ from a reviewed plan; who reacts to the state `invalid` (retention, eligibility,
 Designed by #543 (ADR-0076, PR #545), accepted by the maintainer on 2026-12-13 and registered by #546 (132 -> 142 atoms; 120 -> 130 decided). Decided: a
 non-canonical observational tier under `/srv/marketdata/observational/` (no catalog row, no certification, no canonical consumer), five families, explicit sessions
 and gaps, three times per observation, and the authenticated `obs-read-v1` read family (scope `j02.observations.read`, ADR-0063 shape unchanged). Implementation of
-`Q01`-`Q10` is authorized (`SCOPE.md` Part E) on `implement/obs` and not started.
+`Q01`-`Q10` is authorized (`SCOPE.md` Part E) on `implement/obs`. The interim reconciliation #568 credits `Q01`-`Q09` `COMPLETE` and `Q10` `PARTIAL` (the 24-hour
+server soak is not done; the promotion into `main` may precede it). Nothing is deployed.
 
 Live follow-ups, none authorized:
 
-1. **Retention and disk budget** (ADR-0076 §9.1). Option chains alone measured about 128 MB/day compressed on the maintainer's PC (about 47 GB/year) against
-   88 GiB free on `/srv` (2026-12-13). Until the maintainer decides, nothing in the tier is deleted and the ADR-0028 pressure stop protects canonical data. Trigger:
-   the `Q10` soak measurements.
+1. **Retention and disk budget** (ADR-0076 §9.1) — **decided** by the maintainer on 2026-12-14 and recorded by ADR-0076 Amendment 1 (#568): keep everything and
+   add storage. The maintainer adds a dedicated disk to the server for `/srv/marketdata/observational`; nothing in the tier is deleted, no retention or deletion tool
+   is authorized, and the ADR-0028 pressure stop stays the protection of canonical data. Inputs at the decision: option chains about 128 MB/day compressed on the
+   maintainer's PC (ADR-0076 F3) and depth samples about 130 MB/day for two venues (`Q05` smoke, PR #557), against 88 GiB free on `/srv` (2026-12-13). The disk is an
+   operator action, not a platform guarantee, and is not yet installed. Reopen trigger (not authorized): the `Q10` soak's measured `bytes_per_day` per family, or
+   `days_to_exhaust_free` on the new disk below a threshold the maintainer sets, reopens the cadence and raw-retention options of §9.1.
 2. **Instruments beyond BTC** (ADR-0076 §9.2). Trigger: a maintainer request after `Q10`.
 3. **Canonical admission of an observational family** (ADR-0076 §9.3). Its own design gate (record contract, certification profile, honest coverage claim).
    Trigger: a canonical consumer (replay, feature, learning) that needs one of these families.
-4. **Deribit (and other venues') option OI delay.** Measured by `Q04`; until then served as `unmeasured`.
+4. **Deribit (and other venues') option OI delay.** Measured by `Q04` (PR #561; Deribit about 8 h) and named by the `option-max-pain-v1` view (`Q08`); a venue
+   whose delay is not measured is still served as `unmeasured`.
 5. **The live trades ingest on the server** (observed 2026-12-13, outside DG-Q): the unit's `--code-ref` reads `fc69cc1` while the process started on
    2026-12-12 from a clean checkout at `691974b`, and it runs in `cycles` mode. A separate operator issue; DG-Q does not touch it.
+6. **`Q10` completion** (#568). The operator installs `quant-platform-obs@<family>.service` per `docs/engineering/OBSERVATION_TIER_RUNBOOK.md` from the promoted
+   commit and records an `observation-soak-evidence-v1` report over at least 24 hours. Trigger for the DG-Q closeout; not authorized here.
+7. **Desktop recorder defects** (found by `Q09`, PR #565; outside the platform): the maintainer's PC `binance_usdm` liquidation recorder received no message in
+   11 sessions over 5 days, and its OKX session has stayed open since 2026-12-12. The import claims no coverage for either. A matter for the PC tooling.
 
 ## Explicitly deferable decisions
 

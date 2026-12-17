@@ -1,6 +1,6 @@
 # Scope: DG-N — Multi-instrument Bybit linear trades v1, DG-O — Live publication v1, DG-R — Rebuild of damaged legacy live days v1, and DG-Q — Observational market-data tier v1
 
-Status: **DG-N and DG-O CLOSED within recorded bounds (closeout #527); DG-R OPEN, post-version; DG-Q OPEN (registered by #546; `Q01`-`Q10` authorized, not started, on `implement/obs`).** DG-Q: design gate CLOSED (ADR-0076 `ACCEPTED` 2026-12-13, #543, PR #545); a non-canonical observational tier on the server and an authenticated `obs-read-v1` read family for a Quantower client (Part E); nothing is implemented or deployed. DG-N: design gate CLOSED; `T01`, `T04`, `T03` and `T02` COMPLETE (reconciliations #489, #527; PR #486, #488, #492, #494, #496, #498, #500, #502, #526). DG-O: design gate CLOSED (ADR-0075 `ACCEPTED` 2026-10-21, #504); `O01`, `O02` and `O03` COMPLETE (PR #510, #524, #526; governance #507, #527). **The one-hour `ETHUSDT` real-provider run of `O03` (the `T02` proof) was not performed and is not claimed** (the maintainer's decision, 2026-10-25): the atoms are credited within the bound of their code, configuration, runbook, evidence tool and tests. DG-R: design gate CLOSED (ADR-0074 Amendment 2 `ACCEPTED` 2026-10-24, #515); `R01` and `R02` AUTHORIZED (governance issue #518), post-version, not started. Measured on the maintainer's server on 2026-10-21: the live publication superseded each cycle with the next (a day read as under 0.4% of its published trades) and about 27% of a day's trades were never acquired; DG-O fixes both in the code, which is **not deployed** and was never run against the real provider. The integration branch is `implement/fid`, the current wave (the maintainer's choice, 2026-10-19). The operator promoted it to `main` once already (PR #514, 2026-10-24: DG-M, DG-N and `O01`); a later promotion carries the rest. The first version of the product is declared concluded by the maintainer, after this closeout. DG-R is post-version work and does not block that declaration. **Today `BTCUSDT` is the only instrument ingested live and registered on the server, and the server runs the code deployed before DG-O: its live days remain not fully readable or complete until the operator deploys and (for the old days) DG-R rebuilds them; the other four instruments are readable once their partitions are `valid`.**
+Status: **DG-N and DG-O CLOSED within recorded bounds (closeout #527); DG-R OPEN, post-version; DG-Q OPEN (registered by #546; interim reconciliation #568: `Q01`-`Q09` COMPLETE, `Q10` PARTIAL, on `implement/obs`).** DG-Q: design gate CLOSED (ADR-0076 `ACCEPTED` 2026-12-13, #543, PR #545; Amendment 1 records the retention decision, #568); a non-canonical observational tier on the server and an authenticated `obs-read-v1` read family for a Quantower client (Part E); `Q01`-`Q09` are merged and credited within their bounds, `Q10`'s units, runbook and soak tool are merged, and **nothing is deployed: the 24-hour server soak is not done**. `implement/obs` may be promoted into `main` before the soak (the sequencing decision of Part E). DG-N: design gate CLOSED; `T01`, `T04`, `T03` and `T02` COMPLETE (reconciliations #489, #527; PR #486, #488, #492, #494, #496, #498, #500, #502, #526). DG-O: design gate CLOSED (ADR-0075 `ACCEPTED` 2026-10-21, #504); `O01`, `O02` and `O03` COMPLETE (PR #510, #524, #526; governance #507, #527). **The one-hour `ETHUSDT` real-provider run of `O03` (the `T02` proof) was not performed and is not claimed** (the maintainer's decision, 2026-10-25): the atoms are credited within the bound of their code, configuration, runbook, evidence tool and tests. DG-R: design gate CLOSED (ADR-0074 Amendment 2 `ACCEPTED` 2026-10-24, #515); `R01` and `R02` AUTHORIZED (governance issue #518), post-version, not started. Measured on the maintainer's server on 2026-10-21: the live publication superseded each cycle with the next (a day read as under 0.4% of its published trades) and about 27% of a day's trades were never acquired; DG-O fixes both in the code, which is **not deployed** and was never run against the real provider. The integration branch is `implement/fid`, the current wave (the maintainer's choice, 2026-10-19). The operator promoted it to `main` once already (PR #514, 2026-10-24: DG-M, DG-N and `O01`); a later promotion carries the rest. The first version of the product is declared concluded by the maintainer, after this closeout. DG-R is post-version work and does not block that declaration. **Today `BTCUSDT` is the only instrument ingested live and registered on the server, and the server runs the code deployed before DG-O: its live days remain not fully readable or complete until the operator deploys and (for the old days) DG-R rebuilds them; the other four instruments are readable once their partitions are `valid`.**
 
 Scope kind: a sequencing scope for four gates: DG-N (design gate closed; Part B authorized inventory), DG-O (design gate closed; Part C authorized inventory), DG-R (design gate closed; Part D authorized inventory, post-version) and DG-Q (design gate closed; Part E authorized inventory, integration branch `implement/obs`).
 
@@ -120,16 +120,16 @@ Problem (ADR-0076 Context): the maintainer's Quantower indicators and the resear
 
 | Atom | Result | Requires (besides ADR-0076) | Start gate |
 |---|---|---|---|
-| `Q01` | Observational store core | `K04`/`K05` (ADR-0028 capacity and pressure) | startable after this reconciliation merges |
-| `Q02` | `liquidation` collector | `Q01` | after `Q01` is merged |
-| `Q03` | `perp-oi` collector with backfill | `Q01` | after `Q01` is merged |
-| `Q04` | `option-chain` collector | `Q01` | after `Q01` is merged |
-| `Q05` | `depth-sample` collector | `Q01` | after `Q01` is merged |
-| `Q06` | `kline-1m` collector with backfill | `Q01` | after `Q01` is merged |
-| `Q07` | `obs-read-v1` read family | `Q01`, `Q02` (the first family; ADR-0076 allows any one of `Q02`-`Q06`), `J09`, `J14`, `S03` | after `Q02` is merged |
-| `Q08` | Derived views | `Q07` and the families each view reads | after `Q07` is merged |
-| `Q09` | Desktop cache import | `Q01` and the decoders of the imported families | after `Q01` and the family's collector are merged |
-| `Q10` | Units, runbook and 24-hour real-feed soak | the collectors and `Q07` it deploys | after `Q07` is merged |
+| `Q01` | Observational store core | `K04`/`K05` (ADR-0028 capacity and pressure) | **COMPLETE** (#548 / PR #549; interim reconciliation #568) |
+| `Q02` | `liquidation` collector | `Q01` | **COMPLETE** (#550 / PR #551; interim reconciliation #568) |
+| `Q03` | `perp-oi` collector with backfill | `Q01` | **COMPLETE** (#554 / PR #555; interim reconciliation #568) |
+| `Q04` | `option-chain` collector | `Q01` | **COMPLETE** (#560 / PR #561; interim reconciliation #568) |
+| `Q05` | `depth-sample` collector | `Q01` | **COMPLETE** (#556 / PR #557; interim reconciliation #568) |
+| `Q06` | `kline-1m` collector with backfill | `Q01` | **COMPLETE** (#558 / PR #559; interim reconciliation #568) |
+| `Q07` | `obs-read-v1` read family | `Q01`, `Q02` (the first family; ADR-0076 allows any one of `Q02`-`Q06`), `J09`, `J14`, `S03` | **COMPLETE** (#552 / PR #553; interim reconciliation #568) |
+| `Q08` | Derived views | `Q07` and the families each view reads | **COMPLETE** (#562 / PR #563; interim reconciliation #568) |
+| `Q09` | Desktop cache import | `Q01` and the decoders of the imported families | **COMPLETE** (#564 / PR #565; interim reconciliation #568) |
+| `Q10` | Units, runbook and 24-hour real-feed soak | the collectors and `Q07` it deploys | **PARTIAL** (part 1: #566 / PR #567; the operator install and the 24-hour soak remain, after the promotion into `main`) |
 
 ```text
 Q01 ──> Q02 ──> Q07 ──> Q08
@@ -141,6 +141,14 @@ Q01 + decoders ──> Q09
 ```
 
 Order: `Q01`, then `Q02`, then `Q07` (the end-to-end path on one family), then `Q03`-`Q06`, `Q08`, `Q09` and `Q10`, one bounded mutation slice at a time. The order after `Q07` may follow the maintainer's priorities within the `Requires` column.
+
+### Interim reconciliation (#568) and sequencing decision
+
+**Credited.** `Q01`-`Q09` are merged into `implement/obs` (head `8cfe6c6` on 2026-12-15) and credited `COMPLETE` within the bounds their rows in `CAPABILITY_DAG.md` record: tests on recorded payloads, mutation checks, the package-boundary and canonical-site tests, and short live smokes from the maintainer's PC or WSL (2 to 7 minutes per family; the desktop import over one real frozen copy of the PC cache). `Q10` part 1 (#566 / PR #567: the unit `quant-platform-obs@.service`, environment examples, `docs/engineering/OBSERVATION_TIER_RUNBOOK.md`, `tools/observation_soak.py`) is merged and `Q10` is `PARTIAL`: a 10-minute WSL run of two collectors is not the soak.
+
+**Sequencing decision.** The server runs only `main`, every server unit runs the same commit (ADR-0068 §8) and promotion is clean-tree and fast-forward only, so `Q10`'s soak cannot be recorded before `implement/obs` is in `main`. Therefore `implement/obs` **may be promoted into `main` before the soak**, by a separate wave PR after #568 merges; at #568 `origin/main` is still `691974b`, the commit `implement/obs` was cut from, so that promotion is a fast-forward. The precedent is the promotion of `implement/fid` while DG-O was open (PR #514). The promotion credits nothing further. After it, the operator installs the collectors from the promoted commit per the runbook and records an `observation-soak-evidence-v1` report over at least 24 hours; a later governance closeout credits `Q10` and closes DG-Q. If `main` moves off `691974b` before the promotion, the promotion stops and is reported instead of merged.
+
+**Retention.** ADR-0076 §9 item 1 is decided by the maintainer (2026-12-14), recorded as ADR-0076 Amendment 1: keep everything and add storage; nothing in the tier is deleted and no retention or deletion tool is authorized.
 
 ### Acceptance per atom (from ADR-0076; an implementation issue adds no semantic decision)
 
@@ -165,7 +173,7 @@ Every atom: tests for schema, units, the three times (`source_ts` null when the 
 - governance issues #381, #409, #453, #458, #475, #479, #483, #489, #507, #518, #527; design-gate issues #377, #487, #504, #512, #515; evidence issue #378; implementation issues #485, #487, #491, #493, #495, #497, #499, #501, #509, #523, #525, #519, #520
 - `docs/decisions/ADR-0074-multi-instrument-bybit-linear-trades-v1.md` (`ACCEPTED`, with Amendment 1 and Amendment 2 `ACCEPTED`)
 - `docs/decisions/ADR-0075-live-trades-continuous-session-and-append-only-slices-v1.md` (`ACCEPTED`, with Amendment 1 `ACCEPTED`)
-- `docs/decisions/ADR-0076-observational-market-data-tier-and-authenticated-read-v1.md` (`ACCEPTED`; Part E), design gate #543, governance issue #546
+- `docs/decisions/ADR-0076-observational-market-data-tier-and-authenticated-read-v1.md` (`ACCEPTED`, with Amendment 1 recording the retention decision; Part E), design gate #543, governance issues #546 and #568; implementation issues #548, #550, #552, #554, #556, #558, #560, #562, #564, #566
 - `docs/decisions/ADR-0030-general-quality-lifecycle-v1.md` and `docs/decisions/ADR-0033-backfill-repair-v1.md` (unchanged; ADR-0030 is used by Part D)
 - `docs/product/ROADMAP.md`, `docs/product/CAPABILITY_DAG.md` (`T` atoms), `docs/architecture/OPEN_DECISIONS.md` (DG-N, DG-O, DG-R)
 - ADR-0040, ADR-0041, ADR-0042, ADR-0043, ADR-0044, ADR-0054, ADR-0057, ADR-0064, ADR-0069, ADR-0072
@@ -183,8 +191,8 @@ implement/fid: main + DG-M (M01, M02, M04, M05 COMPLETE, closeout #475, follow-o
 DG-N: T01, T04 COMPLETE (reconciliation #489); T03, T02 COMPLETE within bounds (closeout #527; the one-hour real-provider run is not claimed)
 DG-O: O01, O02, O03 COMPLETE within bounds (closeout #527; PR #510, #524, #526)
 DG-R: R01, R02 FROZEN / MISSING (authorized by #518; post-version)
-implement/obs: main @ 691974b + ADR-0076 (#543 / PR #545) + this registration (#546)
-DG-Q: Q01-Q10 FROZEN / MISSING (authorized by #546)
+implement/obs: main @ 691974b + ADR-0076 (#543 / PR #545) + registration (#546 / PR #547) + Q01-Q10 part 1 (PR #549, #551, #553, #555, #557, #559, #561, #563, #565, #567; head 8cfe6c6) + this interim reconciliation (#568)
+DG-Q: Q01-Q09 COMPLETE within bounds, Q10 PARTIAL (interim reconciliation #568); nothing deployed
 ```
 
 Credit, do not reimplement or re-prove absent invalidating evidence: every atom `COMPLETE` in `CAPABILITY_DAG.md`, within the bound its row records.
@@ -193,7 +201,7 @@ Credit, do not reimplement or re-prove absent invalidating evidence: every atom 
 
 ## Explicit non-claims
 
-- **DG-Q:** nothing of `Q01`-`Q10` is implemented or deployed; no observation is canonical, certified or eligible for replay, features, learning or admission; no completeness is claimed for any family (Binance liquidations are a sample, depth and option snapshots are instants, host outages are gaps); no capacity is measured beyond ADR-0076 F3 (option chains about 128 MB/day compressed on the maintainer's PC); retention and the disk budget, instruments beyond BTC and any canonical admission are not decided (ADR-0076 §9).
+- **DG-Q:** nothing of the tier is deployed or has run on the server; no 24-hour soak exists and no disk growth, CPU, memory or session behaviour is measured on the server (`Q10` is `PARTIAL`); the dedicated disk of ADR-0076 Amendment 1 is not yet installed and is an operator action, not a platform guarantee; no Quantower client has read from the server; no observation is canonical, certified or eligible for replay, features, learning or admission; no completeness is claimed for any family (Binance liquidations are a sample, depth and option snapshots are instants, host outages are gaps); no capacity is measured beyond ADR-0076 F3 and the short smokes of the atoms (option chains about 128 MB/day, depth samples about 130 MB/day for two venues); instruments beyond BTC and any canonical admission are not decided (ADR-0076 §9). The defects of the maintainer's PC recorders found by `Q09` (a `binance_usdm` liquidation recorder with no message in 11 sessions, an OKX session open since 2026-12-12) belong to the PC tooling, not the platform.
 - **The one-hour `ETHUSDT` real-provider run of `O03` (the `T02` proof) was not performed.** `T02` and `O03` are credited within the bound of their code, configuration, runbook, evidence tool and tests (the maintainer's decision, 2026-10-25). What a real hour would report is not claimed: the captured share against the Bybit archive, the slice sizes, the health signals and the number of `exchange_ts` ordering violations. The ordering of the provider's `exchange_ts` stays an **assumption**; the 300 s / 50 000 trades / 20 000 messages bounds are accepted, not measured.
 - **Nothing is deployed.** The server runs the code deployed before DG-O: it still supersedes each cycle and closes its WebSocket between cycles until the operator promotes and restarts it. The default of the CLI, the environment examples and the units is `cycles`; enabling the continuous mode is an operator step, and making it the default is the maintainer's decision after a real run.
 - No non-BTC dataset is registered in the server catalog, so none is readable there yet: the maintainer's existing ETH/SOL/XRP/DOGE Parquet are not registered (they cannot be certified, Amendment 1) and are to be replaced by the archive import, an operator step not yet done. The server-side record-by-record proof of BTCUSDT 2024-01-15 and any real-host run are operator evidence and are not claimed.
@@ -228,7 +236,7 @@ Recorded in full in `docs/architecture/OPEN_DECISIONS.md` ("Closeout of DG-N and
 - **Met:** `T01`, `T04`, `T03`, `T02` and `O01`, `O02`, `O03` implemented and merged into `implement/fid` within the acceptance above (`T02` closed with `O03`), each with its mutation-checked tests -- **except** the real-provider run of at least one hour of `O03`, which was not performed and is not claimed (the maintainer's decision, 2026-10-25). `R01` and `R02` (Part D) are post-version: they are not a condition of the declaration below.
 - **Met:** a governance closeout issue (#527) credits each atom with its PR and bound and records what is not claimed.
 - The promotion of `implement/fid` (DG-M, DG-N and DG-O) into `main`: PR #514 promoted DG-M, DG-N and `O01` on 2026-10-24, before `O02`, `O03` and the closeout; a promotion PR opened after #527 merges carries the rest. The declaration that the first version of the product is concluded is the maintainer's, after the closeout.
-- DG-Q (Part E) closes when `Q01`-`Q10` are merged into `implement/obs` within their acceptance, `Q10`'s 24-hour soak is recorded, and a governance closeout credits them; its promotion into `main` is a separate PR.
+- DG-Q (Part E): `Q01`-`Q09` are credited (interim reconciliation #568). By the sequencing decision of Part E, `implement/obs` may be promoted into `main` (a separate PR) before `Q10`'s soak. DG-Q closes when the operator has installed the collectors from the promoted commit, `Q10`'s 24-hour soak is recorded as an `observation-soak-evidence-v1` report, and a later governance closeout credits `Q10`.
 - The Phase A measurements (#378), the production enabling of further live instruments, the deployment and the real-provider run are recorded separately; they are not claimed by this scope.
 
 ---
