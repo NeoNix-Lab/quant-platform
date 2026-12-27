@@ -83,6 +83,16 @@ class UnitTests(unittest.TestCase):
         self.assertIn("--family %i", command)
         self.assertEqual(environment["QP_OBS_ROOT"], OBS_ROOT)
 
+    def test_the_tier_stops_before_the_canonical_ingest_is_affected(self):
+        # ADR-0076 Amendment 2: the root shares the volume of /srv with canonical data.
+        obs = {k: int(v) for k, v in parse_environment(ENV).items() if k.endswith("AVAILABLE_BYTES")}
+        live = parse_environment(SYSTEMD / "quant-platform-live-ingest.env.example")
+        critical = obs["QP_OBS_PRESSURE_CRITICAL_AVAILABLE_BYTES"]
+        exhausted = obs["QP_OBS_PRESSURE_EXHAUSTED_AVAILABLE_BYTES"]
+        self.assertEqual((critical, exhausted), (40 * 1024**3, 30 * 1024**3))
+        self.assertGreater(exhausted, int(live["QP_LIVE_INGEST_PRESSURE_CRITICAL_AVAILABLE_BYTES"]))
+        self.assertGreaterEqual(obs["QP_OBS_PRESSURE_AVAILABLE_BYTES"], critical)
+
     def test_no_example_holds_a_secret_and_the_api_documents_the_root(self):
         for path in (ENV, API_ENV):
             text = path.read_text(encoding="utf-8")
@@ -114,7 +124,19 @@ class RunbookTests(unittest.TestCase):
         self.assertIn("install -m 0640 -o root -g qp-obs infra/systemd/quant-platform-obs.env.example", install)
         self.assertIn("sudo -u qp-obs test -w /srv/marketdata/observational", install)
         self.assertIn("sudo -u qp-api test -r /srv/marketdata/observational", install)
-        self.assertIn("nofail", install)
+        self.assertNotIn("sudo mount", install)  # no dedicated disk is required (Amendment 2)
+
+    def test_a_later_disk_is_copied_and_compared_before_it_hides_the_root(self):
+        start = self.text.index("## Moving to a dedicated disk later")
+        move = self.text[start:self.text.index("\n## Promotion\n")]
+        steps = [move.index(s) for s in ("systemctl stop", "cp -a", "diff -r", "/etc/fstab", "sudo mount /srv")]
+        self.assertEqual(steps, sorted(steps))
+        self.assertIn("nofail", move)
+
+    def test_the_soak_samples_are_outside_the_market_data_tree(self):
+        paths = re.findall(r"--(?:out|samples) (\S+)", self.text[self.text.index("## Soak"):])
+        self.assertEqual(len(paths), 2)
+        self.assertEqual(set(paths), {"/var/tmp/obs-soak.jsonl"})
 
     def test_the_client_gets_the_read_scope_only_and_the_commands_exist(self):
         self.assertIn('"scopes": ["j02.observations.read"]', self.text)

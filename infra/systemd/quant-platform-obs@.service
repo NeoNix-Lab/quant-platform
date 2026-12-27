@@ -3,8 +3,8 @@ Description=Quant Platform observational collector (%i; ADR-0076, not canonical)
 Documentation=https://github.com/NeoNix-Lab/quant-platform/blob/main/docs/engineering/OBSERVATION_TIER_RUNBOOK.md
 After=network-online.target
 Wants=network-online.target
-# The root is a dedicated disk (OBSERVATION_TIER_RUNBOOK.md): without its mount the unit does not start, so it
-# never writes to the directory underneath on /srv.
+# Waits for the mounts that hold the root. This does not enforce a dedicated disk: with no fstab entry for the root the
+# unit writes on the volume of /srv, as ADR-0076 Amendment 2 allows. With an entry, a missing disk blocks the start.
 RequiresMountsFor=/srv/marketdata/observational
 
 [Service]
