@@ -39,6 +39,7 @@ SCOPES = frozenset({
     "j02.market_data.read", "j02.strategy.compose", "j02.validation.evaluate",
     "j02.training.evaluate", "j02.training.register", "j02.jobs.submit",
     "j02.jobs.read", "j02.admitted_input.read", "j02.result.submit",
+    "j02.observations.read",
 })
 
 

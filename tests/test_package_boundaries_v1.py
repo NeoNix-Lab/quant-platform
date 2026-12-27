@@ -147,6 +147,24 @@ OWNERS = {
     "quant_platform.application.validation_consumer": "application",
     "quant_platform.application.validation_transport": "application",
     "quant_platform.application.wave6_golden": "application",
+    "quant_platform.application.observation_collector": "application",
+    "quant_platform.application.observation_import": "application",
+    "quant_platform.application.observation_normalize": "application",
+    "quant_platform.application.observation_soak": "application",
+    "quant_platform.application.observation_oi_delay": "application",
+    "quant_platform.application.observation_pressure": "application",
+    "quant_platform.application.observation_read_transport": "application",
+    "quant_platform.observations": "observation",
+    "quant_platform.observations.depth_sample": "observation",
+    "quant_platform.observations.derived": "observation",
+    "quant_platform.observations.desktop_import": "observation",
+    "quant_platform.observations.kline_1m": "observation",
+    "quant_platform.observations.liquidation": "observation",
+    "quant_platform.observations.option_chain": "observation",
+    "quant_platform.observations.perp_oi": "observation",
+    "quant_platform.observations.pressure_gate": "observation",
+    "quant_platform.observations.reader": "observation",
+    "quant_platform.observations.store": "observation",
 }
 ALLOWED = {
     "shared": {"shared"},
@@ -165,12 +183,14 @@ ALLOWED = {
     "portfolio": {"portfolio", "execution", "shared"},
     "replay": {"replay", "access", "strategy", "execution", "portfolio", "shared"},
     "source": {"source", "producer", "shared"},
+    # ADR-0076: the observational tier is not canonical; it depends on nothing but shared.
+    "observation": {"observation", "shared"},
     # The application seam composes capabilities and owns no domain semantics.
     # Nothing may depend on it: it is the top of the owner graph.
     "application": {
         "application", "access", "representation", "feature", "producer", "operations", "validation",
         "source", "physical", "shared", "strategy", "execution", "portfolio", "replay",
-        "learning", "experiment"
+        "learning", "experiment", "observation"
     },
 }
 SHARED_STDLIB = {
@@ -308,7 +328,7 @@ APPLICATION = "quant_platform.application"
 THIRD_PARTY = {"psycopg", "pyarrow", "websockets"}
 # ADR-0068 section 7 / P03: declare long-running hosts individually. CLI and
 # proof scripts remain ordinary tools. P04b declared its single J03 worker here.
-SERVER_HOSTS = {"api_server", "live_ingest_server", "job_worker"}
+SERVER_HOSTS = {"api_server", "live_ingest_server", "job_worker", "observation_collector"}  # Q02 / ADR-0076 section 8
 
 # ASS-03 is complete when no tools bypass the application seam.
 TOOLS_PENDING_ASS03 = set()

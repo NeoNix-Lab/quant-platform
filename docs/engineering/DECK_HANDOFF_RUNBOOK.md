@@ -197,11 +197,21 @@ Do not leave live-ingest running the old process after the checkout has moved, a
 `QP_LIVE_INGEST_CODE_REF` first: either leaves the declared provenance different from the code that runs. If live-ingest
 is not installed on the host, there is nothing further to do.
 
+The same holds for the observational collectors (ADR-0076, [OBSERVATION_TIER_RUNBOOK.md](OBSERVATION_TIER_RUNBOOK.md))
+if they are installed on this host: declare the new commit, then restart every instance.
+
+```bash
+sudo sed -i "s/^QP_OBS_CODE_REF=.*/QP_OBS_CODE_REF=${DEPLOYED_SHA}/" /etc/quant-platform/observation-collector.env
+sudo systemctl restart 'quant-platform-obs@*.service'
+sudo journalctl -u 'quant-platform-obs@*' -n 40 --no-pager
+```
+
 **The API and the worker restart together, always.** The restart ends every client session (ADR-0063 section 3) and
 the in-memory transfer store of the API (see lost response below). A worker that starts before the API has recorded the
 new commit exits `3` and is started again after `RestartSec`; that is expected, and it must be `READY` on the new commit
 before you finish. Finish with one check that all running units name `$DEPLOYED_SHA`: the `deployment_commit=` of the API,
-the `commit=` of the worker, and `QP_LIVE_INGEST_CODE_REF` of live-ingest.
+the `commit=` of the worker, `QP_LIVE_INGEST_CODE_REF` of live-ingest and `QP_OBS_CODE_REF` of the observational
+collectors.
 
 **The deck checks out the same commit before a run.** The server's import accepts a result when its code identity equals
 the `git_identity` of **its own admission** (ADR-0072 section 5); it does **not** compare it with the API's current commit,

@@ -20,7 +20,8 @@ principals file (malformed JSON, an unknown field, a duplicate fingerprint, a
 fingerprint that is not ``sha256:<lowercase hex>``, a scope outside
 ``J02_REMOTE_SCOPES``); certificates the TLS stack cannot load; ``jobs``,
 ``admitted-input`` or ``result-import`` without the runtime DSN; ``admitted-input``
-or ``result-import`` without the catalog DSN. A family whose scope no principal
+or ``result-import`` without the catalog DSN; ``observations`` without an absolute
+observational root (ADR-0076). A family whose scope no principal
 holds is allowed (it is simply unreachable) and is reported in ``notices``.
 
 Versions. ``authorization_policy_version`` is the SHA-256 of the principals file
@@ -31,7 +32,9 @@ in every security evidence event, which already carries them (ADR-0063 section 3
 Jobs. ``j02-job-v1`` is composed with the closed ``DATA_LOCAL_JOB_REGISTRY``
 (empty today: no handler is claimed) and without a result-body resolver, so it
 does not frame results; the shared J14 store therefore serves ``admitted-input``
-only, and ``framed_resume_scopes`` is that family's scope when it is enabled.
+and ``observations`` (ADR-0076 section 6.2, large results), and
+``framed_resume_scopes`` holds the scope of each of those that is enabled. A
+transfer stays resumable only under the scope it was admitted with.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from ..access.catalog import Catalog
 from ..access.gateway import DataGateway
 from ..source_adapters.bybit import BYBIT_ORDERING_PROVIDER
 from quant_platform.experiments.persistence import ExperimentRepository
+from quant_platform.observations.reader import ObservationReader
 
 from .admitted_input import AdmittedInputStore
 from .admitted_input_authority import (
@@ -68,10 +72,11 @@ from .api_transport_server import (
     RemoteJ02SecurityEvidenceLog,
 )
 from .durable_jobs import DurableJobStore
-from .framed_result_transport import FramedResultTransferStore
+from .framed_result_transport import FramedResultConfig, FramedResultTransferStore
 from .job_dispatch import DATA_LOCAL_JOB_REGISTRY
 from .job_transport import J02_JOB_SCOPES, job_family_handlers
 from .job_worker_runtime import open_runtime_connection, recorded_deployment_commit
+from .observation_read_transport import OBS_READ_SCOPE, obs_read_family_handlers
 from .result_import_composition import (
     K13_STAGING_BOUNDS_V1,
     governed_result_import_service_provider,
@@ -81,7 +86,7 @@ from .strategy_transport import strategy_family_handlers
 from .training_transport import training_family_handlers
 from .validation_transport import validation_family_handlers
 
-FAMILY_NAMES = ("strategy", "validation", "training", "jobs", "admitted-input", "result-import")
+FAMILY_NAMES = ("strategy", "validation", "training", "jobs", "admitted-input", "result-import", "observations")
 FAMILY_SCOPES: Mapping[str, frozenset[str]] = {
     "strategy": frozenset({"j02.strategy.compose"}),
     "validation": frozenset({"j02.validation.evaluate"}),
@@ -89,6 +94,7 @@ FAMILY_SCOPES: Mapping[str, frozenset[str]] = {
     "jobs": frozenset(J02_JOB_SCOPES.values()),
     "admitted-input": frozenset({J02_ADMITTED_INPUT_SCOPE}),
     "result-import": frozenset({J02_RESULT_IMPORT_SCOPE}),
+    "observations": frozenset({OBS_READ_SCOPE}),
 }
 PRINCIPALS_FILE_VERSION = 1
 MAX_PRINCIPALS_FILE_BYTES = 1024 * 1024
@@ -115,11 +121,12 @@ class ApiHostOptions:
     principals_file: str = ""
     catalog_dsn: str = ""
     runtime_dsn: str = ""
+    observation_root: str = ""
 
     def __post_init__(self) -> None:
         for name in (
             "tls_certificate", "tls_private_key", "client_trust_anchor",
-            "principals_file", "catalog_dsn", "runtime_dsn",
+            "principals_file", "catalog_dsn", "runtime_dsn", "observation_root",
         ):
             if not isinstance(getattr(self, name), str):
                 raise TypeError(f"{name} must be a resolved string")
@@ -244,6 +251,11 @@ def compose_api_host(options: ApiHostOptions) -> ApiHostComposition:
     for family in ("admitted-input", "result-import"):
         if family in families and not catalog_dsn:
             raise ApiHostCompositionError("catalog_dsn_required", f"{family} needs the catalog DSN")
+    observation_root = options.observation_root.strip()
+    if "observations" in families and (not observation_root or not Path(observation_root).is_absolute()):
+        raise ApiHostCompositionError(
+            "observation_root_required", "observations needs the absolute observational root (ADR-0076)",
+        )
 
     remote_security = None
     notices: list[str] = []
@@ -276,8 +288,14 @@ def compose_api_host(options: ApiHostOptions) -> ApiHostComposition:
     notices.append("families=" + (",".join(families) if families else "none"))
 
     family_routes: dict[str, dict[tuple[str, str, str], Any]] = {}
-    transfers: FramedResultTransferStore | None = None
     resume_scopes: frozenset[str] = frozenset()
+    # The host's one J14 store: built once, for the families that frame results
+    # (admitted-input with its own configuration; observations, ADR-0076 section 6.2).
+    transfers: FramedResultTransferStore | None = None
+    if "admitted-input" in families or "observations" in families:
+        transfers = FramedResultTransferStore(
+            ADMITTED_INPUT_TRANSFER_CONFIG_V1 if "admitted-input" in families else FramedResultConfig(),
+        )
 
     def runtime_connections() -> AbstractContextManager[Any]:
         @contextmanager
@@ -304,8 +322,7 @@ def compose_api_host(options: ApiHostOptions) -> ApiHostComposition:
                 yield DurableJobStore(connection)
         family_routes["jobs"] = dict(job_family_handlers(job_stores, DATA_LOCAL_JOB_REGISTRY))
     if "admitted-input" in families:
-        transfers = FramedResultTransferStore(ADMITTED_INPUT_TRANSFER_CONFIG_V1)
-        resume_scopes = FAMILY_SCOPES["admitted-input"]
+        resume_scopes = resume_scopes | FAMILY_SCOPES["admitted-input"]
         authority = DatasetAdmittedInputAuthority(
             DataGateway(Catalog(dsn=catalog_dsn), ordering_providers=(BYBIT_ORDERING_PROVIDER,)),
             deployment_commit=_recorded_commit(runtime_dsn),
@@ -318,6 +335,14 @@ def compose_api_host(options: ApiHostOptions) -> ApiHostComposition:
         family_routes["admitted-input"] = dict(admitted_input_family_handlers(
             admission_stores, authority.resolve, authority.members, authority.read_member,
             transfers=transfers, bounds=ADMITTED_INPUT_BOUNDS_V1,
+        ))
+    if "observations" in families:
+        # ADR-0076 section 6: the read-only seam over the observational root; no
+        # catalog connection. Large results share the host's one J14 store,
+        # resumable only under this family's scope.
+        resume_scopes = resume_scopes | FAMILY_SCOPES["observations"]
+        family_routes["observations"] = dict(obs_read_family_handlers(
+            ObservationReader(observation_root), transfers=transfers,
         ))
     if "result-import" in families:
         staging = StagedOutputStore(K13_STAGING_BOUNDS_V1)

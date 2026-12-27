@@ -501,10 +501,12 @@ class DeploymentUnitTests(unittest.TestCase):
         for family in FAMILY_NAMES:
             self.assertIn(f"`{family}`", text, family)
         self.assertIn("is\n**not** a value of `QP_API_FAMILIES`", text)
-        # The J14 store is built where admitted-input is composed, and nowhere else.
+        # The J14 store is built once, for the families that frame results (admitted-input, observations).
         host = (ROOT / "src" / "quant_platform" / "application" / "api_host_composition.py").read_text(encoding="utf-8")
         self.assertEqual(1, host.count("FramedResultTransferStore("))
-        self.assertRegex(host, r'if "admitted-input" in families:\n\s+transfers = FramedResultTransferStore')
+        self.assertRegex(
+            host, r'if "admitted-input" in families or "observations" in families:\n\s+transfers = FramedResultTransferStore',
+        )
 
     def test_the_client_methods_the_runbook_names_exist(self) -> None:
         client = (ROOT / "clients" / "deck" / "deck_handoff_client.py").read_text(encoding="utf-8")

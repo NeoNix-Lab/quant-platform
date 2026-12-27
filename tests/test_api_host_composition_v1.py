@@ -63,6 +63,7 @@ PROBES = {
     "jobs": ("j02-job-v1", "status"),
     "admitted-input": ("j02-admitted-input-v2", "admit"),
     "result-import": ("j02-result-import-v1", "submit"),
+    "observations": ("obs-read-v1", "query"),
 }
 ALL_SCOPES = sorted(scope for scopes in FAMILY_SCOPES.values() for scope in scopes)
 
@@ -125,6 +126,7 @@ class ApiHostCompositionV1Tests(unittest.IsolatedAsyncioTestCase):
             principals_file=str(self.principals_path),
             catalog_dsn=CATALOG_DSN,
             runtime_dsn=RUNTIME_DSN,
+            observation_root=str(self.cwd / "observational"),
         )
         values.update(overrides)
         return ApiHostOptions(**values)
@@ -215,6 +217,8 @@ class ApiHostCompositionV1Tests(unittest.IsolatedAsyncioTestCase):
             ("result-import", {"runtime_dsn": ""}, "runtime_dsn_required"),
             ("admitted-input", {"catalog_dsn": ""}, "catalog_dsn_required"),
             ("result-import", {"catalog_dsn": ""}, "catalog_dsn_required"),
+            ("observations", {"observation_root": ""}, "observation_root_required"),
+            ("observations", {"observation_root": "relative/root"}, "observation_root_required"),
         ):
             with self.subTest(family, **missing):
                 with mock.patch("quant_platform.application.api_host_composition.open_runtime_connection") as opened:
@@ -399,7 +403,12 @@ class ApiHostCompositionV1Tests(unittest.IsolatedAsyncioTestCase):
         composition = compose_api_host(self.options())
         self.assertIsInstance(composition.framed_transfers, FramedResultTransferStore)
         self.assertEqual(ADMITTED_INPUT_TRANSFER_CONFIG_V1, composition.framed_transfers.config)
-        self.assertEqual(frozenset({"j02.admitted_input.read"}), composition.framed_resume_scopes)
+        self.assertEqual(frozenset({"j02.admitted_input.read", "j02.observations.read"}),
+                         composition.framed_resume_scopes)
+        # ADR-0076 Q07: observations alone gets its own store with the default J14 configuration.
+        alone = compose_api_host(self.options(("observations",)))
+        self.assertIsInstance(alone.framed_transfers, FramedResultTransferStore)
+        self.assertEqual(frozenset({"j02.observations.read"}), alone.framed_resume_scopes)
         other = compose_api_host(self.options())
         self.assertIsNot(composition.framed_transfers, other.framed_transfers)  # one per composition
 
