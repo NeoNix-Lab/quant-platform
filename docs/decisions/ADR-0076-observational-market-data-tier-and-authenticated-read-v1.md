@@ -373,3 +373,42 @@ These are short measurements, not a capacity claim.
 The `Q10` soak report (`observation-soak-evidence-v1`) gives `bytes_per_day` per family and `days_to_exhaust_free`.
 When either crosses a threshold the maintainer sets, section 9 item 1 reopens with its other options (raw kept N days
 once the normalized hours are verified, or a lower cadence), through a new amendment.
+
+## Amendment 2 - The tier runs on the `/srv` volume, with earlier pressure stops
+
+**Status:** ACCEPTED (decided by the maintainer on 2026-12-27; issue #572)
+**Date:** 2026-12-27
+
+Replaces item 2 of A1.1 (the dedicated disk) and nothing else. Items 1 and 3 of A1.1 stay: everything is kept, and no
+retention, compaction or deletion tool is authorized. It changes no contract, no schema and no fixture.
+
+### A2.1 Why
+
+No dedicated disk is available. A1.1 item 2 also relied on `RequiresMountsFor` to keep the tier off the canonical volume.
+That directive adds a dependency only on mounts that systemd knows: with no `fstab` entry for the root, the unit starts
+and writes on the volume of `/srv`. It enforces a dedicated disk only once one is configured.
+
+### A2.2 Decision
+
+1. The observational root `/srv/marketdata/observational` may live on the volume of `/srv`, shared with canonical data.
+2. The section 2 pressure stops of the tier come before those of the canonical ingest on that volume. At **40 GiB**
+   available (`critical`) the large families (`option-chain`, `depth-sample`) stop acquiring; at **30 GiB**
+   (`exhausted`) every observational collector stops. The live-ingest `critical` threshold is 20 GiB. If it is raised,
+   these two are raised with it.
+3. A dedicated disk stays possible later. The move is a manual operator step
+   (`docs/engineering/OBSERVATION_TIER_RUNBOOK.md`).
+
+### A2.3 Inputs at the decision
+
+- Free space on `/srv`: about 92.6 GB (2026-12-27).
+- Collectors: about 315 MB/day, nearly all option chains (about 180, PR #561) and depth samples (about 130, PR #557).
+- Live-ingest: about 80 MB/day, from eight minutes of its capacity readings on 2026-12-27.
+- At those rates 40 GiB is reached in about four months. This is an estimate from short measurements, not a capacity
+  claim; the `Q10` soak measures the daily growth on the server.
+
+### A2.4 Consequences
+
+- The stops limit the tier, not other writers: canonical ingest, imports or rebuilds can fill the volume on their own.
+- Once stopped, the tier resumes only when space is freed or a disk is added. Until then the interval is a gap, and
+  liquidations are not recoverable from the venues.
+- The reopen trigger of A1.4 is unchanged.

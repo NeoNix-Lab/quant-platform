@@ -17,13 +17,20 @@ is a gap, ADR-0076 section 2) and reads `/etc/quant-platform/observation-collect
 
 Every operation below is a manual operator step. Nothing here starts, stops, promotes or deletes on its own.
 
-## Storage (owner decision, 2026-12-14)
+## Storage (ADR-0076 Amendments 1 and 2)
 
-ADR-0076 section 9: the owner keeps everything and adds a disk. Measured on the desktop (ADR-0076 F3 and the `Q04`,
-`Q05` smokes): option chains about 47-65 GB/year, depth samples about 47 GB/year, the other families under a few
-GB/year. **Mount the dedicated disk on `/srv/marketdata/observational`.** The collectors' ADR-0028 pressure readings
-observe their root, so a full observational disk stops the large families at `critical` and every collector at
-`exhausted`, and never touches the canonical data on `/srv`. Nothing is ever deleted to make room.
+The owner keeps everything; the root shares the volume of `/srv` with canonical data, because no dedicated disk is
+available (Amendment 2). Estimated from short runs: option chains about 65 GB/year, depth samples about 47 GB/year, the
+other families under a few GB/year. The collectors stop before the canonical ingest is affected:
+
+| Available on the volume | Effect |
+| --- | --- |
+| 40 GiB (`critical`) | `option-chain` and `depth-sample` stop acquiring |
+| 30 GiB (`exhausted`) | every observational collector stops acquiring |
+| 20 GiB | `critical` of the live-ingest unit |
+
+Nothing is ever deleted to make room. The stops do not limit other writers of the volume, so check the free space
+(`df -h /srv`) before a large import or rebuild.
 
 ## Install (once per host)
 
@@ -41,13 +48,8 @@ test -f infra/systemd/quant-platform-obs@.service
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin qp-obs
 sudo usermod -aG qp-obs qp-api
 
-# The dedicated disk, mounted on the root (by UUID in /etc/fstab, nofail so a missing disk does not block the boot;
-# then the root is absent and the unit cannot start, which is the intended failure).
-#   UUID=<uuid>  /srv/marketdata/observational  ext4  defaults,noatime,nofail  0  2
-sudo install -d -m 0755 -o root -g root /srv/marketdata/observational
-sudo mount /srv/marketdata/observational
-findmnt /srv/marketdata/observational
-# setgid: every directory the collectors create keeps the group qp-obs; UMask=0027 gives it read, others nothing.
+# The root, on the volume of /srv (Amendment 2). setgid: every directory the collectors create keeps the group qp-obs;
+# UMask=0027 gives it read, others nothing.
 sudo install -d -m 2750 -o qp-obs -g qp-obs /srv/marketdata/observational
 sudo -u qp-obs test -w /srv/marketdata/observational
 sudo -u qp-api test -r /srv/marketdata/observational -a -x /srv/marketdata/observational
@@ -57,6 +59,9 @@ sudo install -m 0640 -o root -g qp-obs infra/systemd/quant-platform-obs.env.exam
   /etc/quant-platform/observation-collector.env
 sudo sed -i "s/^QP_OBS_CODE_REF=.*/QP_OBS_CODE_REF=${DEPLOYED_SHA}/" /etc/quant-platform/observation-collector.env
 sudo -u qp-obs test -r /etc/quant-platform/observation-collector.env
+# Both observational stops must be above the live-ingest critical threshold that this host really uses.
+sudo grep -h 'PRESSURE_.*AVAILABLE_BYTES=' /etc/quant-platform/observation-collector.env \
+  /etc/quant-platform/live-ingest-server.env
 
 sudo install -m 0644 -o root -g root infra/systemd/quant-platform-obs@.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -104,6 +109,20 @@ sudo systemctl restart quant-platform-api.service quant-platform-worker.service
 The API restart ends every client session (the API and the worker restart together, as in the handoff runbook). The
 reference client is `clients/observations/obs_read_client.py`; it opens no server file.
 
+## Moving to a dedicated disk later
+
+Mounting a disk on the root hides what is already there, so copy first. Nothing is removed by these steps.
+
+1. Stop the collectors: `sudo systemctl stop 'quant-platform-obs@*.service'` (the interval is a gap).
+2. Mount the new disk on a temporary directory, copy with `sudo cp -a /srv/marketdata/observational/. <temporary>/`,
+   and compare with `sudo diff -r /srv/marketdata/observational <temporary>` (no output means equal).
+3. Add the disk to `/etc/fstab` by UUID, with `nofail` so a missing disk does not block the boot:
+   `UUID=<uuid>  /srv/marketdata/observational  ext4  defaults,noatime,nofail  0  2`. Then `sudo systemctl daemon-reload`,
+   unmount the temporary directory, `sudo mount /srv/marketdata/observational` and check it with `findmnt`.
+4. Repeat the ownership and access checks of the install on the mounted root, then start the collectors.
+
+The old copy stays hidden under the mount and still uses space on `/srv`; what to do with it is the owner's decision.
+
 ## Promotion
 
 The observational collectors are server units like the others: **every unit of the server runs the same commit**
@@ -145,28 +164,30 @@ With every family running, sample for at least 25 hours, then report a full 24-h
 
 ```bash
 sudo -u qp-obs /opt/market-platform/.venv/bin/python tools/observation_soak.py sample \
-  --root /srv/marketdata/observational --out /srv/marketdata/observational-soak.jsonl --interval 60 --duration 90000
+  --root /srv/marketdata/observational --out /var/tmp/obs-soak.jsonl --interval 60 --duration 90000
 sudo -u qp-obs /opt/market-platform/.venv/bin/python tools/observation_soak.py report \
-  --root /srv/marketdata/observational --samples /srv/marketdata/observational-soak.jsonl \
+  --root /srv/marketdata/observational --samples /var/tmp/obs-soak.jsonl \
   --from <YYYY-MM-DDTHH:MM> --to <24 hours later>
 ```
 
 The report states, for the window: free bytes and growth per family per day (and the days until the free space is
 used), CPU and resident memory per collector and its restarts, and per source the sessions, end reasons, gaps, sealed
 hours, lines and failed samples. Record it as the soak evidence; it claims nothing it did not measure. Run the sampler
-in a `tmux` session or as a transient unit (`systemd-run`), and keep the samples file outside the observational root.
+in a `tmux` session or as a transient unit (`systemd-run`), and keep the samples file outside the observational
+root, where `qp-obs` can write (`/srv/marketdata` itself is not assumed writable). `/var/tmp` is not permanent: copy
+the samples and the report away when the soak ends.
 
 ## Failures
 
 - **The host went down** (ADR-0076 F2: four of five boots ended uncleanly): on restart each collector recovers its
   unsealed hour (`sealed_by: recovery`) and ends the previous session `unclean_stop` at its last receive time; the
   interval until the new session is a gap in every read. Nothing is reconstructed.
-- **Pressure**: `critical` stops `option-chain` and `depth-sample` with a `pressure` gap; `exhausted` stops all. Free
-  space or add disk, then restart the stopped instances.
+- **Pressure**: `critical` stops `option-chain` and `depth-sample` with a `pressure` gap; `exhausted` stops all. The
+  processes stay up, check again every 60 seconds and resume by themselves in a new session once space is available.
 - **A venue refuses or changes its format**: the source records the failed sample with its status and keeps the
   others running (`sources` shows the last session and its state).
-- **The disk is missing at boot** (`nofail`): the unit has `RequiresMountsFor=/srv/marketdata/observational`, so
-  no instance starts without the mount and nothing is written to the directory underneath on `/srv`. Fix the mount
+- **A dedicated disk is missing at boot** (only with its `fstab` entry, `nofail`): the unit has
+  `RequiresMountsFor=/srv/marketdata/observational`, so no instance starts without the mount and nothing is written to the directory underneath on `/srv`. Fix the mount
   (`findmnt`), then start the instances; the interval is a gap.
 
 ## What this does not do
