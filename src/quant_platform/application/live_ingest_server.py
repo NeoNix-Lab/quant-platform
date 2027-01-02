@@ -493,7 +493,7 @@ def _production_ports(config: LiveIngestServerConfigV1, sleep: Callable[[float],
             checkpoint_path=config.checkpoint_path, dsn=config.dsn, storage_root=config.storage_root,
             storage_root_id=config.storage_root_id, producer=config.producer, code_ref=config.code_ref,
             recent_limit=config.recent_limit, instrument=instrument, recent_records=tuple(recent),
-            buffered_ws_records=tuple(buffered),
+            buffered_ws_records=tuple(buffered), hold_last_millisecond=True,
         )
 
     def record_gap(report):

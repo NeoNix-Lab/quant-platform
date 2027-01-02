@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -526,6 +526,7 @@ def _publish_slices(
     instrument: str,
     slice_seconds: int,
     slice_max_trades: int,
+    hold_last_millisecond: bool = False,
 ) -> RealServerPublishProofReport:
     """Publish the records of one acquisition as append-only slices (ADR-0075 sections 2 to 4).
 
@@ -534,7 +535,8 @@ def _publish_slices(
     slice is superseded. ``reconciling`` selects the restart reconciliation profile and
     coverage (evidence: ``reconcile_result``), otherwise the live session profile (evidence: ``live_session_evidence``). A slice
     already published is never republished: trades before the catalog's floor are a replay (reconciliation) or an ordering
-    violation (live, fail closed).
+    violation (live, fail closed). With ``hold_last_millisecond`` the trades of the greatest millisecond are not published, and the
+    report's acquisition holds only the published ones: the checkpoint is its last record and must never pass a held trade.
     """
 
     pending_status = "REAL_RESTART_PROOF_PENDING" if reconciling else "LIVE_PROVIDER_PROOF_PENDING"
@@ -542,8 +544,10 @@ def _publish_slices(
     floor = _published_floor(dsn, identity)
     plan = plan_slices(
         records, floor=floor, start_at_floor=reconciling and floor is not None,
-        max_trades=slice_max_trades, slice_seconds=slice_seconds,
+        max_trades=slice_max_trades, slice_seconds=slice_seconds, hold_last_millisecond=hold_last_millisecond,
     )
+    if hold_last_millisecond:
+        acquisition = replace(acquisition, accepted_records=tuple(r for planned in plan.slices for r in planned.records))
     if plan.below_floor and not reconciling:
         return RealServerPublishProofReport(
             status="SLICE_ORDERING_VIOLATION", acquisition=acquisition, ordering_violations=len(plan.below_floor),
@@ -850,6 +854,7 @@ def _publish_restart_reconciliation_records(
     instrument: str = SUPPORTED_SYMBOL,
     slice_seconds: int = SLICE_SECONDS_DEFAULT,
     slice_max_trades: int = SLICE_MAX_TRADES_DEFAULT,
+    hold_last_millisecond: bool = False,
 ) -> RealServerPublishProofReport:
     topic = bybit_live_topic(instrument)
     if not accepted_records:
@@ -880,6 +885,7 @@ def _publish_restart_reconciliation_records(
         reconcile_result=reconcile_result,
         storage_root=storage_root, storage_root_id=storage_root_id, dsn=dsn, producer=producer, code_ref=code_ref,
         instrument=instrument, slice_seconds=slice_seconds, slice_max_trades=slice_max_trades,
+        hold_last_millisecond=hold_last_millisecond,
     )
 
 
@@ -1244,12 +1250,16 @@ def run_real_server_restart_phase(
     instrument: str = SUPPORTED_SYMBOL,
     recent_records: tuple[TradeRecord, ...] | None = None,
     buffered_ws_records: tuple[TradeRecord, ...] = (),
+    hold_last_millisecond: bool = False,
 ) -> RealServerRestartProofReport:
     """Load an existing checkpoint, reconcile, publish, then advance it.
 
     ``recent_records`` and ``buffered_ws_records`` are for a continuous session (ADR-0075 section 5): it subscribed first, holds the
     trades received since, and fetched the recent trades itself, so the overlap between the two is the continuity proof. Without
     them the recent trades are fetched here and no WebSocket records are held, as for a restart.
+
+    ``hold_last_millisecond`` is for the same caller: the reconciliation publishes up to the greatest ``exchange_ts`` it accepted, not
+    through it, and the session opens its window there with those trades (``restart_outcome.accepted_records`` still has them all).
 
     Standalone restart reads the current durable catalog binding for the
     checkpoint's partition family before fetching the provider's recent-trade
@@ -1307,6 +1317,7 @@ def run_real_server_restart_phase(
             producer=producer,
             code_ref=code_ref,
             instrument=instrument,
+            hold_last_millisecond=hold_last_millisecond,
         )
         if publication.status != "PASS":
             status = publication.status
