@@ -227,6 +227,26 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual([0, 0, 1], [len(s.records) for s in plan.slices])
         check_plan_invariants(self, records, plan, bridges=True)
 
+    def test_the_open_millisecond_is_held_back_when_asked(self) -> None:
+        floor = Instant(D0 * MS)
+        records = [trade(D0 + 1, "a"), trade(D0 + 9, "b"), trade(D0 + 9, "c")]
+        plan = plan_slices(records, floor=floor, start_at_floor=True, hold_last_millisecond=True)
+        (only,) = plan.slices
+        self.assertEqual((floor, Instant((D0 + 9) * MS)), (only.window_start, only.window_end))
+        self.assertEqual((["a"], ["b", "c"]), ([r.trade_id for r in only.records], [r.trade_id for r in plan.held_back]))
+        self.assertEqual((), plan_slices(records).held_back)  # a bounded acquisition is unchanged
+
+    def test_holding_back_everything_leaves_no_slice_and_a_midnight_still_gets_its_bridge(self) -> None:
+        floor = Instant(D0 * MS)
+        plan = plan_slices([trade(D0 + 9, "a")], floor=floor, start_at_floor=True, hold_last_millisecond=True)
+        self.assertEqual(((), ["a"]), (plan.slices, [r.trade_id for r in plan.held_back]))
+        midnight = ts_ms("2026-10-22T00:00:00Z")
+        plan = plan_slices([trade(midnight + 4, "a")], floor=Instant((midnight - 1) * MS), start_at_floor=True,
+                           hold_last_millisecond=True)
+        (bridge,) = plan.slices
+        self.assertEqual(((), Instant(midnight * MS)), (bridge.records, bridge.window_end))
+        self.assertEqual(["a"], [r.trade_id for r in plan.held_back])
+
     def test_nothing_in_nothing_out(self) -> None:
         self.assertEqual(((), ()), (plan_slices([]).slices, plan_slices([]).below_floor))
 
@@ -430,7 +450,7 @@ class PublishWiringTests(unittest.TestCase):
             final_state="ACQUIRING", errors=(), accepted_records=tuple(records),
         )
 
-    def publish(self, records, *, reconciling=False, floor=None, max_trades=2, outcomes=None, revision=1):
+    def publish(self, records, *, reconciling=False, floor=None, max_trades=2, outcomes=None, revision=1, hold=False):
         calls: list[dict] = []
 
         def fake_one(**kwargs):
@@ -449,7 +469,8 @@ class PublishWiringTests(unittest.TestCase):
             report = app._publish_slices(
                 records=tuple(records), acquisition=self.acquisition(records), reconciling=reconciling,
                 live_session_evidence=None, reconcile_result=None, storage_root=holder, storage_root_id="hot", dsn=None,
-                producer="p", code_ref="c", instrument="ETHUSDT", slice_seconds=300, slice_max_trades=max_trades)
+                producer="p", code_ref="c", instrument="ETHUSDT", slice_seconds=300, slice_max_trades=max_trades,
+                hold_last_millisecond=hold)
         return report, calls
 
     def test_each_slice_is_chained_to_the_previous_and_the_report_is_the_last(self) -> None:
@@ -493,6 +514,23 @@ class PublishWiringTests(unittest.TestCase):
         self.assertEqual(2, len(calls))
         self.assertEqual([floor, calls[0]["planned"].window_end], [c["chain_start"] for c in calls])
         self.assertEqual(("PASS", 2, calls[1]["planned"].partition_key), (report.status, report.slices, report.partition_key))
+
+    def test_a_checkpoint_never_passes_a_trade_held_back(self) -> None:
+        floor = Instant(D0 * MS)
+        report, calls = self.publish(
+            [trade(D0 + 1, "a"), trade(D0 + 9, "b"), trade(D0 + 9, "c")], reconciling=True, floor=floor, hold=True)
+        self.assertEqual(("PASS", Instant((D0 + 9) * MS).isoformat()), (report.status, report.window_end))
+        self.assertEqual(["a"], [r.trade_id for r in report.acquisition.accepted_records])  # its last record is the checkpoint
+        self.assertEqual(["a"], [r.trade_id for c in calls for r in c["planned"].records])
+
+    def test_a_bridge_alone_does_not_advance_the_checkpoint(self) -> None:
+        midnight = ts_ms("2026-10-22T00:00:00Z")
+        report, calls = self.publish([trade(midnight + 4, "a")], reconciling=True, floor=Instant((midnight - 1) * MS), hold=True)
+        self.assertEqual(("PASS", 1, ()), (report.status, len(calls), report.acquisition.accepted_records))
+        with tempfile.TemporaryDirectory() as holder:
+            path = Path(holder) / "checkpoint.json"
+            self.assertIsNone(app.persist_publication_checkpoint(publication=report, checkpoint_path=path, instrument="ETHUSDT"))
+            self.assertFalse(path.exists())
 
     def test_without_a_floor_a_reconciliation_starts_at_its_first_trade(self) -> None:
         report, calls = self.publish([trade(D0 + 4, "a")], reconciling=True, floor=None)

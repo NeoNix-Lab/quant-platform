@@ -131,12 +131,19 @@ class SliceAssembler:
         return slices
 
     def flush(self) -> list[LiveSlice]:
-        """Everything received, when the session ends: the last window closes one millisecond after its greatest ``exchange_ts``."""
+        """What can be claimed when the session ends: the last window closes AT the greatest ``exchange_ts`` received.
+
+        The trades equal to it are dropped here, not published: the session may have ended before the rest of that millisecond
+        arrived, and a window that claimed it would make the reconciliation take the missing ones for a replay (#511). They are after
+        the last durable key, so the reconciliation brings the whole millisecond back, or records an explicit gap that contains it."""
 
         slices = self._cut_midnights()
         if self._pending:
-            end = self._pending_max_ns() + _NS_PER_MS
-            slices.append(self._take(list(self._pending), end))
+            end = self._pending_max_ns()
+            before = [key for key in self._pending if key[0].epoch_ns < end]
+            if before:
+                slices.append(self._take(before, end))
+            self._pending.clear()
         self._window_start_ns = None
         self._opened_at = None
         return slices

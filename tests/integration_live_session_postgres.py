@@ -81,10 +81,10 @@ class World:
         self.next_ms = BASE_MS
         self.index = 0
 
-    def make(self, count: int, step: int = 3) -> list:
+    def make(self, count: int, step: int = 3, prefix: str = "t") -> list:
         made = []
         for _ in range(count):
-            row = {"i": f"t-{self.index}", "s": INSTRUMENT, "T": self.next_ms, "S": "Buy" if self.index % 2 == 0 else "Sell",
+            row = {"i": f"{prefix}-{self.index}", "s": INSTRUMENT, "T": self.next_ms, "S": "Buy" if self.index % 2 == 0 else "Sell",
                    "p": f"100.{self.index % 90 + 10}", "v": "0.5", "seq": self.index + 1}
             made.append(row)
             self.index += 1
@@ -156,6 +156,12 @@ def slices(connection):
     return partitions(connection, INSTRUMENT)
 
 
+def last_millisecond(world: World) -> set[str]:
+    """The trades a session that has just ended leaves open: not claimed, and recovered by the next reconciliation (#511)."""
+
+    return {r.trade_id for r in world.trades if r.exchange_ts == world.trades[-1].exchange_ts}
+
+
 def check_catalog(connection, expected_trades: set[str]) -> list:
     """Nothing superseded, nothing but valid revision 1; every trade the session published readable exactly once, in order."""
 
@@ -220,7 +226,10 @@ def main() -> int:
             #    the last durable key, the trades the session MISSED are recovered, none twice, and a strict read across the
             #    interruption succeeds.
             before = len(slices(connection))
-            missed = world.make(6)  # delivered nowhere over the WebSocket: the provider closes the connection first
+            # the line drops in the middle of a millisecond: two more trades of the last one received, whose ids sort before and after
+            # it, are delivered nowhere over the WebSocket, like the six that follow (#511)
+            world.next_ms = world.trades[-1].exchange_ts.epoch_ns // MS
+            missed = world.make(1, step=0, prefix="a") + world.make(1, step=3, prefix="z") + world.make(6)
             delivered.update(r["i"] for r in missed)
             provider.close()
             run.until(lambda: provider.connects == 2 and len(provider.sockets) == 2, "the reconnect")
@@ -230,7 +239,7 @@ def main() -> int:
             provider.push(world.message(arrival))
             delivered.update(r["i"] for r in arrival)
             run.until(lambda: run.health("reconcile"), "the reconciliation")
-            more = world.make(5)
+            more = world.make(7)
             provider.push(world.message(more))
             delivered.update(r["i"] for r in more)
             time.sleep(0.3)
@@ -244,12 +253,13 @@ def main() -> int:
             run.finish()
             assert run.report.status == SERVER_STOPPED and not [s for s in run.signals if s.kind is SignalKind.FAILURE]
             assert run.health("slice")[-1]["reconnects"] == 1  # the slice published at the stop is the second session's
-            found = check_catalog(connection, delivered)
+            found = check_catalog(connection, delivered - last_millisecond(world))
             assert chain_is_exact(found)
             assert CheckpointStore(checkpoint).load().partition_key == found[-1][0]
 
             # 3. An anchor outside the recent window is an explicit gap: recorded, never a complete claim, the checkpoint does not
             #    move across it, and a strict read across it refuses.
+            delivered -= last_millisecond(world)  # the recent window below no longer reaches it: it is inside the explicit gap
             provider2 = FakeProvider()
             run = Run(dsn, storage, checkpoint, provider2)
             world.make(60)  # a long outage: the REST window below holds only the last few
@@ -273,7 +283,7 @@ def main() -> int:
                 delivered.update(r["i"] for r in after)
                 time.sleep(0.3)
                 run.finish()
-            found = check_catalog(connection, delivered)
+            found = check_catalog(connection, delivered - last_millisecond(world))
             assert not chain_is_exact(found), "a gap must not be chained over"
             try:
                 gateway_read(connection, Instant.parse(found[0][3]), Instant.parse(found[-1][4]), "strict", INSTRUMENT)
@@ -332,7 +342,7 @@ def main() -> int:
                 delivered.update(r["i"] for r in more)
                 time.sleep(0.3)
                 restart.finish()
-            found = check_catalog(connection, delivered)  # no trade twice, none lost
+            found = check_catalog(connection, delivered - last_millisecond(world))  # no trade twice, none lost
 
             # 5. A trade below the open window is counted, never accepted, and ends the session.
             provider5 = FakeProvider()
@@ -358,6 +368,7 @@ def main() -> int:
                 late.finish()
             assert late.health("interruption")[0]["interruption"] == "ordering_violation"
             assert late.health("interruption")[0]["ordering_violations"] == 1
+            delivered -= last_millisecond(world)  # the next reconciliation is an explicit gap: it is inside it
             check_catalog(connection, delivered)  # "t-late" was never published
 
             # 6. A recent-trades window that still holds the anchor but is behind the subscription proves nothing: the trades of the
@@ -394,6 +405,7 @@ def main() -> int:
                 delivered.update(r["i"] for r in rows_)
                 time.sleep(0.4)
                 behind.finish()
+            delivered -= last_millisecond(world)  # the run is over and nothing reconciles after it
             found = check_catalog(connection, delivered)  # the three unlistened trades are not in it: nothing was claimed for them
 
             # 7. The evidence tool (O03) over this real catalog: the archive is every trade the world made, listened to or not. A
@@ -471,7 +483,8 @@ def main() -> int:
             code, hour = run_tool("--start", Instant(first_iso.epoch_ns - 1800 * 10**9).isoformat(),
                                   "--end", Instant(last_iso.epoch_ns + 1800 * 10**9).isoformat())
             assert hour["window"]["requested"] and hour["window"]["seconds"] > 3600 and hour["claimed_share"] < 0.01, hour["window"]
-            assert hour["archive_trades_in_window"] == report["archive_trades_in_window"]
+            # the wider window also holds the millisecond the last run left open, after the last claimed window
+            assert hour["archive_trades_in_window"] == report["archive_trades_in_window"] + len(last_millisecond(world))
 
             first_start = Instant.parse(found[0][3]).epoch_ns // MS
             ghost = f"{(first_start + 1) // 1000}.{(first_start + 1) % 1000:03d},{INSTRUMENT},Buy,1,100.99,PlusTick,ghost-1,1,2,1"

@@ -15,7 +15,7 @@ server (``live_ingest_server``).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import json
@@ -371,6 +371,21 @@ class LiveSessionEngine:
         self._messages += len(batches) - len(kept)
         return kept
 
+    @staticmethod
+    def _open_window(assembler: SliceAssembler, start: Instant | None, anchor: Any, accepted: Iterable[TradeRecord]) -> int:
+        """Open the window after a reconciliation that published up to ``start``; returns how many accepted trades it carries.
+
+        The accepted trades before ``start`` are published: their keys are duplicates. Those at or after it (the greatest millisecond,
+        which the reconciliation leaves open) are not, and some may come only from the recent trades, never from the subscription: they
+        are this window's first trades (#511)."""
+
+        carried = [record for record in accepted if start is None or record.exchange_ts.epoch_ns >= start.epoch_ns]
+        carried_keys = {bybit_trade_v1_ordering_key(record) for record in carried}
+        assembler.start_window(start, skip_through=anchor, skip_keys=(
+            key for key in map(bybit_trade_v1_ordering_key, accepted) if key not in carried_keys))
+        assembler.add(carried)
+        return len(carried)
+
     def _reconcile(
         self, reader: _Reader, buffer: "queue.Queue[LiveTradeBatch]", assembler: SliceAssembler,
         stop_requested: Callable[[], bool],
@@ -409,17 +424,15 @@ class LiveSessionEngine:
             publication = report.publication
             accepted = report.restart_outcome.accepted_records
             end = Instant.parse(publication.window_end)
-            assembler.start_window(
-                end, skip_through=anchor, skip_keys=(bybit_trade_v1_ordering_key(record) for record in accepted))
+            held = self._open_window(assembler, end, anchor, accepted)
             self._chain_end = end
             self.summary.reconciliations += 1
             self.summary.slices_published += publication.slices
-            self._on_event("reconciled", records=len(accepted), slices=publication.slices, window_end=publication.window_end)
+            self._on_event("reconciled", records=len(accepted) - held, slices=publication.slices, window_end=publication.window_end)
         elif status == "REAL_RESTART_PROOF_PENDING":
             floor = ports.published_floor()
             replayed = getattr(getattr(report, "restart_outcome", None), "accepted_records", ()) or ()
-            assembler.start_window(
-                floor, skip_through=anchor, skip_keys=(bybit_trade_v1_ordering_key(record) for record in replayed))
+            self._open_window(assembler, floor, anchor, replayed)
             self._chain_end = floor
             self.summary.reconciliations += 1
             self._on_event("reconciled", records=0, slices=0, window_end=None if floor is None else floor.isoformat())
