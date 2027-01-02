@@ -180,7 +180,8 @@ QP_LIVE_INGEST_BUFFER_MESSAGES=
 What an operator sees:
 
 - Startup prints `mode=continuous` and the three bounds in force.
-- A disconnect, a missing pong, a full buffer or a trade below the open window **ends the session**; what was received is published,
+- A disconnect, a missing pong, a full buffer or a trade below the open window **ends the session**; what was received is published
+  up to its greatest millisecond, which stays open (more trades of it may not have arrived) and is recovered by the reconciliation,
   the interruption is signalled (`HEALTH_SNAPSHOT`, `DEGRADED`, `phase=interruption`, with the reason and the counters), the session
   reconnects with a bounded backoff, subscribes first and waits for the first trade of the new subscription. It then fetches the
   recent trades and reconciles from the last durable key; a subscription with no trade yet reconciles nothing and claims nothing.

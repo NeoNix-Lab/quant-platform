@@ -234,9 +234,9 @@ class ContinuousSessionTests(unittest.TestCase):
             [(d["op"], d["args"]) for d in provider.sent if d["op"] == "subscribe"])
         for left, right in zip(h.slices, h.slices[1:]):
             self.assertEqual(left.window_end, right.window_start)  # exact chain
-        # every trade the provider delivered is in exactly one slice
+        # every trade the provider delivered is in exactly one slice, but the last millisecond, which the stop leaves open ("b7")
         got = [r.trade_id for s in h.slices for r in s.records]
-        self.assertEqual(sorted(f"{p}{k}" for k in range(8) for p in "ab"), sorted(got))
+        self.assertEqual(sorted({f"{p}{k}" for k in range(8) for p in "ab"} - {"b7"}), sorted(got))
         self.assertEqual([None] + [s.window_end for s in h.slices[:-1]], h.chain_starts)
         self.assertEqual(h.chain_starts[1:], [s.window_start for s in h.slices[1:]])
         self.assertIs(first_socket, provider.sockets[0])
@@ -276,8 +276,8 @@ class ContinuousSessionTests(unittest.TestCase):
             self.assertEqual([], h.slices)  # nothing is due yet
         self.assertIsNone(h.error)
         (only,) = h.slices
-        self.assertEqual(["a", "b", "c"], [r.trade_id for r in only.records])
-        self.assertEqual(Instant((T0 + 3) * MS), only.window_end)  # one millisecond after its greatest trade
+        self.assertEqual(["a", "b"], [r.trade_id for r in only.records])
+        self.assertEqual(Instant((T0 + 2) * MS), only.window_end)  # "c" is in the millisecond left open: the next start recovers it
         self.assertEqual(1, len(h.persisted))
         self.assertEqual(1, provider.closed_sockets)
 
@@ -328,9 +328,10 @@ class InterruptionTests(unittest.TestCase):
         (event,) = h.events_named("interruption")
         self.assertEqual(Interruption.DISCONNECT.value, event["reason"])
         self.assertEqual(1, h.summary.reconnects)
-        # the trades received before the disconnect are all published (the last window closes 1 ms after its greatest trade)
+        # the trades received before the disconnect are published up to the greatest millisecond; "d" and "e", each the last of its
+        # session, are after the last durable key and left to the reconciliation (scripted here; the PostgreSQL proof recovers them)
         published = sorted(r.trade_id for s in h.slices for r in s.records)
-        self.assertEqual(["a", "b", "c", "d", "e"], published)
+        self.assertEqual(["a", "b", "c"], published)
         self.assertTrue(all(e.can_assert_complete_interval for e in h.evidences))  # taken before the interruption was recorded
 
     def test_the_session_subscribes_before_it_fetches_the_recent_trades(self) -> None:
@@ -366,6 +367,7 @@ class InterruptionTests(unittest.TestCase):
             h.until(lambda: "reconcile" in provider.log, "the reconciliation")
             provider.push(trade_message(T0 + 5, "q"))  # a duplicate of a reconciled trade
             provider.push(trade_message(T0 + 8, "r"))
+            provider.push(trade_message(T0 + 9, "s"))  # the millisecond the stop leaves open
             time.sleep(0.2)
             gate.set()
         self.assertIn("q", seen["buffered"])
@@ -396,7 +398,7 @@ class InterruptionTests(unittest.TestCase):
         self.assertEqual(2, event["buffer_capacity"])
         self.assertGreaterEqual(h.summary.interruptions.get("buffer_overflow", 0), 1)
         buffered = {r.trade_id for s in h.slices for r in s.records}
-        self.assertTrue({"a", "b", "m0", "m1"} <= buffered)  # what had been buffered is published, none of it silently dropped
+        self.assertTrue({"a", "b", "m0"} <= buffered)  # what had been buffered is published; "m1" is the millisecond left open
 
     def test_a_missing_pong_is_a_heartbeat_timeout_and_an_idle_instrument_with_pongs_is_not(self) -> None:
         config = LiveSessionConfig(
@@ -446,10 +448,29 @@ class InterruptionTests(unittest.TestCase):
             provider.push(trade_message(T0 + 5, "x", instrument="BTCUSDT") | {"topic": f"publicTrade.{INSTRUMENT}"})
             h.thread.join(5)
         self.assertIsInstance(h.error, LiveSessionFailure)
-        self.assertEqual(["a", "b"], [r.trade_id for s in h.slices for r in s.records])
+        self.assertEqual(["a"], [r.trade_id for s in h.slices for r in s.records])  # "b" is the millisecond left open
 
 
 class ReconciliationTests(unittest.TestCase):
+    def test_the_reconciled_trades_of_the_open_millisecond_open_the_next_window(self) -> None:
+        """#511: "y" and "z" share the greatest millisecond of the reconciliation, which published up to it, not through it. "y" came
+        only from the recent trades: the session must carry it itself. "late" is a tie that arrives afterwards: not a violation."""
+
+        provider = FakeProvider()
+        accepted = [record(T0 + 20, "x"), record(T0 + 30, "y"), record(T0 + 30, "z")]
+        with Harness(provider, checkpoint=True, reconcile=lambda recent, buffered: pass_restart(T0 + 30, accepted),
+                     recent=(record(T0 + 2, "anchor"),), last_key=(Instant((T0 + 2) * MS), "anchor")) as h:
+            h.until(lambda: provider.sockets, "the connection")
+            provider.push(trade_message(T0 + 30, "z"))
+            h.until(lambda: "reconcile" in provider.log, "the reconciliation")
+            provider.push(trade_message(T0 + 30, "late"))
+            provider.push(trade_message(T0 + 40, "n"))
+            h.until(lambda: h.slices, "a slice")
+        self.assertIsNone(h.error)
+        self.assertEqual(["late", "y", "z"], [r.trade_id for s in h.slices for r in s.records])
+        self.assertEqual(Instant((T0 + 30) * MS), h.slices[0].window_start)
+        self.assertEqual(0, h.summary.ordering_violations)
+
     def test_a_resumed_reconciliation_chains_the_next_slice_to_what_it_published(self) -> None:
         provider = FakeProvider()
         end = T0 + 51

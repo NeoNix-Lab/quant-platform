@@ -53,6 +53,9 @@ class SlicePlan:
     # Records strictly before the floor (the end of what is already published): a replay of a published slice or, on a live
     # acquisition, an ordering violation. They are never part of a slice.
     below_floor: tuple[TradeRecord, ...] = ()
+    # Records of the greatest millisecond received, when the caller asked to hold it back: more trades of it may still come, so it is
+    # not published and not claimed. They belong to the window that starts there.
+    held_back: tuple[TradeRecord, ...] = ()
 
 
 def utc_day_start_ns(epoch_ns: int) -> int:
@@ -111,6 +114,7 @@ def plan_slices(
     start_at_floor: bool = False,
     max_trades: int = SLICE_MAX_TRADES_DEFAULT,
     slice_seconds: int = SLICE_SECONDS_DEFAULT,
+    hold_last_millisecond: bool = False,
 ) -> SlicePlan:
     """Cut the records of one acquisition into slices (ADR-0075 section 2).
 
@@ -118,7 +122,10 @@ def plan_slices(
     split. A slice closes, at the boundary of the next group, when it holds ``max_trades`` trades, when the next group is
     ``slice_seconds`` or more after the slice's first trade, or at a UTC midnight (forced to the midnight instant). The
     acquisition's last window ends one millisecond after its greatest ``exchange_ts``: the session closes at a message
-    boundary, so no acquired trade is dropped. Windows chain exactly; the first starts at the first trade, or at ``floor`` when
+    boundary, so no acquired trade is dropped. With ``hold_last_millisecond`` (a continuous session) it ends AT the greatest
+    ``exchange_ts`` instead and the trades equal to it are returned in ``held_back``, the tie rule of section 2: a trade of that
+    millisecond that was not received yet is then neither claimed nor mistaken for a replay (#511).
+    Windows chain exactly; the first starts at the first trade, or at ``floor`` when
     ``start_at_floor`` (continuity proven by reconciliation). A window that would hold no trade is not produced, except the
     bridge of a reconciliation: when the proven interval from the floor reaches a UTC midnight before its first trade, the span
     up to the midnight is a slice with no trade, so the chain stays exact and the coverage has no hole.
@@ -185,6 +192,11 @@ def plan_slices(
         current.extend(group)
 
     last_ns = current[-1].exchange_ts.epoch_ns
+    if hold_last_millisecond:
+        held = tuple(groups[-1])
+        current = current[:-len(held)]
+        close(last_ns)
+        return SlicePlan(tuple(slices), below, held)
     close(last_ns + _NS_PER_MS)
     return SlicePlan(tuple(slices), below)
 

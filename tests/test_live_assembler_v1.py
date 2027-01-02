@@ -117,8 +117,8 @@ class AssemblerTests(unittest.TestCase):
         self.assertEqual(Instant(MIDNIGHT * MS), a.window_start)
         self.assertEqual(2, a.pending_count)
         (after,) = a.flush()
-        self.assertEqual((Instant(MIDNIGHT * MS), Instant((MIDNIGHT + 4) * MS)), (after.window_start, after.window_end))
-        self.assertEqual(["c", "d"], ids(after))
+        self.assertEqual((Instant(MIDNIGHT * MS), Instant((MIDNIGHT + 3) * MS)), (after.window_start, after.window_end))
+        self.assertEqual(["c"], ids(after))
 
     def test_a_trade_below_the_open_windows_start_is_an_ordering_violation(self) -> None:
         a = self.assembler()
@@ -153,14 +153,21 @@ class AssemblerTests(unittest.TestCase):
         self.assertEqual(1, violations)  # "k"
         self.assertEqual(1, a.pending_count)  # "n"
 
-    def test_flush_closes_one_millisecond_after_the_greatest_trade_and_ends_the_chain(self) -> None:
+    def test_flush_closes_at_the_greatest_exchange_ts_and_does_not_claim_its_ties(self) -> None:
         a = self.assembler()
         a.add([trade(D0, "a"), trade(D0 + 7, "b"), trade(D0 + 7, "c")])
         (only,) = a.flush()
-        self.assertEqual((Instant(D0 * MS), Instant((D0 + 8) * MS)), (only.window_start, only.window_end))
-        self.assertEqual(["a", "b", "c"], ids(only))
+        # more trades of D0 + 7 may exist that the session never received: that millisecond is not claimed (#511)
+        self.assertEqual((Instant(D0 * MS), Instant((D0 + 7) * MS)), (only.window_start, only.window_end))
+        self.assertEqual(["a"], ids(only))
         self.assertEqual((0, None), (a.pending_count, a.window_start))
         self.assertEqual([], a.flush())
+
+    def test_flush_of_a_single_millisecond_publishes_nothing(self) -> None:
+        a = self.assembler()
+        a.add([trade(D0, "a"), trade(D0, "b")])
+        self.assertEqual([], a.flush())
+        self.assertEqual((0, None), (a.pending_count, a.window_start))
 
     def test_a_window_cannot_be_restarted_while_records_are_pending(self) -> None:
         a = self.assembler()
@@ -197,7 +204,8 @@ class AssemblerTests(unittest.TestCase):
             published.extend(a.flush())
             with self.subTest(seed=seed):
                 got = [r.trade_id for s in published for r in s.records]
-                self.assertEqual(sorted(r.trade_id for r in sent), sorted(got))
+                last = max(r.exchange_ts for r in sent)  # the last millisecond is left to the reconciliation
+                self.assertEqual(sorted(r.trade_id for r in sent if r.exchange_ts < last), sorted(got))
                 self.assertEqual(len(got), len(set(got)))
                 for left, right in zip(published, published[1:]):
                     self.assertTrue(
